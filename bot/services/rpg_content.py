@@ -1,94 +1,65 @@
-"""Data-driven Minecraft RPG content catalogue.
+"""Static Minecraft-flavoured content for the RPG.
 
-Everything the RPG commands can spawn, drop, sell or equip lives here so that
-content can be rebalanced without a schema migration.  Presentation is original
-text/emoji; no game assets or third-party response strings are embedded.
+Everything in this module is original, data-only content: rarity tables, mob
+definitions, loot tables, shop stock, quests and achievements.  Keeping the
+content separate from :mod:`bot.services.rpg` means balance changes never need
+a migration and the catalogue can be validated by fast unit tests without a
+database.
+
+The names use Minecraft terminology (emeralds, creepers, pickaxes) but the
+descriptions, numbers and drop tables are this project's own design.  No
+copyrighted artwork is used: every icon is an emoji.
 """
+
 from __future__ import annotations
 
-import random
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Iterable, Sequence, TypeVar
+
+T = TypeVar("T")
 
 # ---------------------------------------------------------------------------
 # Rarities
 # ---------------------------------------------------------------------------
 
-
-@dataclass(frozen=True)
-class Rarity:
-    key: str
-    label: str
-    emoji: str
-    colour: int
-    weight: float
-    sell_multiplier: float
-
-
-RARITIES: dict[str, Rarity] = {
-    "common": Rarity("common", "Common", "⬜", 0x9AA0A6, 50.0, 1.0),
-    "uncommon": Rarity("uncommon", "Uncommon", "🟩", 0x5EBB2B, 25.0, 1.6),
-    "rare": Rarity("rare", "Rare", "🟦", 0x2F5FDE, 15.0, 2.6),
-    "epic": Rarity("epic", "Epic", "🟪", 0x9B59B6, 7.0, 4.2),
-    "legendary": Rarity("legendary", "Legendary", "🟨", 0xF2C94C, 2.5, 7.0),
-    "mythic": Rarity("mythic", "Mythic", "🟥", 0xE03C3C, 0.5, 12.0),
+# ``weight`` is the relative chance used by hunting and crate rolls.  It is not
+# a probability; callers normalise by the sum of the weights in a table.
+RARITIES: dict[str, dict[str, object]] = {
+    "common": {"weight": 1000, "emoji": "⚪", "colour": 0x9AA0A6, "multiplier": 1.0},
+    "uncommon": {"weight": 420, "emoji": "🟢", "colour": 0x43B581, "multiplier": 1.25},
+    "rare": {"weight": 150, "emoji": "🔵", "colour": 0x3498DB, "multiplier": 1.75},
+    "epic": {"weight": 45, "emoji": "🟣", "colour": 0x9B59B6, "multiplier": 2.5},
+    "legendary": {"weight": 12, "emoji": "🟠", "colour": 0xE67E22, "multiplier": 4.0},
+    "mythic": {"weight": 3, "emoji": "🔴", "colour": 0xE74C3C, "multiplier": 7.0},
 }
 
 RARITY_ORDER = tuple(RARITIES)
 
-
-def rarity(key: str) -> Rarity:
-    return RARITIES.get(key, RARITIES["common"])
-
-
 # ---------------------------------------------------------------------------
-# Materials
+# Biomes and mobs
 # ---------------------------------------------------------------------------
 
-
-@dataclass(frozen=True)
-class MaterialSpec:
-    key: str
-    name: str
-    emoji: str
-    rarity: str
-    sell: int
-    description: str
-
-
-MATERIALS: dict[str, MaterialSpec] = {
-    m.key: m
-    for m in (
-        MaterialSpec("rotten_flesh", "Rotten Flesh", "🥩", "common", 4, "Smelly but sellable."),
-        MaterialSpec("bone", "Bone", "🦴", "common", 6, "A wolf's favourite trading good."),
-        MaterialSpec("string", "String", "🧵", "common", 8, "Useful for bows and traps."),
-        MaterialSpec("gunpowder", "Gunpowder", "💥", "uncommon", 14, "Handle away from redstone."),
-        MaterialSpec("feather", "Feather", "🪶", "common", 5, "Light enough to float."),
-        MaterialSpec("leather", "Leather", "🟫", "common", 7, "Tanned and ready."),
-        MaterialSpec("wheat", "Wheat", "🌾", "common", 5, "Villager currency, apparently."),
-        MaterialSpec("slime_ball", "Slime Ball", "🟢", "uncommon", 12, "Bouncy and slightly rude."),
-        MaterialSpec("spider_eye", "Spider Eye", "👁️", "uncommon", 10, "Do not eat raw."),
-        MaterialSpec("ender_pearl", "Ender Pearl", "🔮", "rare", 45, "Teleports poorly."),
-        MaterialSpec("blaze_rod", "Blaze Rod", "🔥", "rare", 60, "Warm to the touch."),
-        MaterialSpec("ghast_tear", "Ghast Tear", "💧", "epic", 120, "Rare and faintly sad."),
-        MaterialSpec("iron_ingot", "Iron Ingot", "⚙️", "uncommon", 25, "Honest, dependable metal."),
-        MaterialSpec("gold_ingot", "Gold Ingot", "🟡", "rare", 55, "Piglins will notice."),
-        MaterialSpec("diamond", "Diamond", "💎", "epic", 150, "Still the classic flex."),
-        MaterialSpec("emerald", "Emerald", "🟢", "rare", 80, "Villager-approved."),
-        MaterialSpec("netherite_scrap", "Netherite Scrap", "⬛", "legendary", 400, "Ancient debris residue."),
-        MaterialSpec("echo_shard", "Echo Shard", "🟣", "legendary", 500, "It hums when held."),
-        MaterialSpec("heart_of_the_sea", "Heart of the Sea", "💙", "epic", 250, "Pulses with tide magic."),
-        MaterialSpec("totem_of_undying", "Totem of Undying", "🛡️", "legendary", 900, "One very good save."),
-    )
+BIOMES: dict[str, dict[str, object]] = {
+    "overworld": {
+        "name": "Overworld",
+        "emoji": "🌳",
+        "description": "Rolling grass, quiet villages and the occasional creeper.",
+    },
+    "nether": {
+        "name": "The Nether",
+        "emoji": "🔥",
+        "description": "A red cavern of lava, blaze and wither skeletons.",
+    },
+    "end": {
+        "name": "The End",
+        "emoji": "🌌",
+        "description": "Void islands where endermen and the dragon wait.",
+    },
 }
 
 
-# ---------------------------------------------------------------------------
-# Mobs
-# ---------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
-class MobSpec:
+class Mob:
     key: str
     name: str
     emoji: str
@@ -96,456 +67,487 @@ class MobSpec:
     hp: int
     attack: int
     defense: int
-    min_coins: int
-    max_coins: int
     xp: int
-    catch_chance: float
     biomes: tuple[str, ...]
-    drops: tuple[str, ...]
-    description: str
+    loot: tuple[tuple[str, int, int, int], ...] = field(default_factory=tuple)
+    catchable: bool = True
 
 
-MOBS: dict[str, MobSpec] = {
-    m.key: m
-    for m in (
-        # ---------------------------------------------------------- common
-        MobSpec("chicken", "Chicken", "🐔", "common", 20, 3, 0, 8, 20, 8, 0.72,
-                ("plains", "forest", "taiga"), ("feather", "wheat"),
-                "Flaps first, thinks later."),
-        MobSpec("cow", "Cow", "🐄", "common", 35, 4, 2, 12, 28, 10, 0.66,
-                ("plains", "forest"), ("leather", "wheat"),
-                "A peaceful source of leather and questionable advice."),
-        MobSpec("pig", "Pig", "🐖", "common", 30, 4, 1, 10, 26, 9, 0.68,
-                ("plains", "forest"), ("leather",),
-                "Will follow you into danger for a carrot."),
-        MobSpec("sheep", "Sheep", "🐑", "common", 28, 3, 1, 10, 24, 9, 0.70,
-                ("plains", "forest", "taiga"), ("leather", "wheat"),
-                "A walking wool dispenser."),
-        MobSpec("rabbit", "Rabbit", "🐇", "common", 18, 4, 0, 9, 22, 8, 0.62,
-                ("plains", "desert", "taiga"), ("leather",),
-                "Fast, twitchy, and oddly confident."),
-        MobSpec("zombie", "Zombie", "🧟", "common", 40, 8, 2, 14, 34, 14, 0.52,
-                ("plains", "forest", "swamp"), ("rotten_flesh", "iron_ingot"),
-                "Shambles toward the nearest door."),
-        MobSpec("spider", "Spider", "🕷️", "common", 34, 9, 1, 13, 32, 13, 0.50,
-                ("forest", "jungle", "plains"), ("string", "spider_eye"),
-                "Eight legs, zero personal space."),
-        MobSpec("frog", "Frog", "🐸", "common", 16, 3, 0, 8, 18, 7, 0.66,
-                ("swamp", "jungle"), ("slime_ball",),
-                "Judges you silently from a lily pad."),
-        MobSpec("squid", "Squid", "🦑", "common", 22, 2, 0, 9, 20, 8, 0.64,
-                ("ocean",), ("string",),
-                "Ink first, questions never."),
-        # ------------------------------------------------------- uncommon
-        MobSpec("skeleton", "Skeleton", "💀", "uncommon", 45, 12, 3, 22, 48, 22, 0.40,
-                ("forest", "plains", "taiga"), ("bone", "string"),
-                "Excellent aim. Terrible conversation."),
-        MobSpec("creeper", "Creeper", "💚", "uncommon", 42, 16, 2, 26, 55, 26, 0.32,
-                ("forest", "plains", "taiga"), ("gunpowder",),
-                "A quiet neighbour with boundary issues."),
-        MobSpec("wolf", "Wolf", "🐺", "uncommon", 50, 14, 4, 24, 52, 24, 0.38,
-                ("forest", "taiga"), ("bone", "leather"),
-                "Will accept bones as a peace treaty."),
-        MobSpec("fox", "Fox", "🦊", "uncommon", 38, 12, 3, 20, 45, 20, 0.36,
-                ("taiga", "forest"), ("leather", "emerald"),
-                "Has already stolen something of yours."),
-        MobSpec("bee", "Bee", "🐝", "uncommon", 26, 10, 1, 18, 40, 18, 0.44,
-                ("plains", "forest"), ("wheat",),
-                "Small, loud, and extremely committed."),
-        MobSpec("drowned", "Drowned", "🌊", "uncommon", 48, 13, 3, 24, 50, 23, 0.36,
-                ("ocean", "swamp"), ("rotten_flesh", "iron_ingot"),
-                "The ocean's least welcoming resident."),
-        MobSpec("husk", "Husk", "🏜️", "uncommon", 52, 14, 4, 26, 54, 25, 0.34,
-                ("desert", "badlands"), ("rotten_flesh", "gold_ingot"),
-                "Sun-dried and permanently grumpy."),
-        MobSpec("parrot", "Parrot", "🦜", "uncommon", 20, 6, 1, 16, 36, 16, 0.42,
-                ("jungle",), ("feather", "emerald"),
-                "Repeats your worst line at the worst time."),
-        MobSpec("panda", "Panda", "🐼", "uncommon", 55, 8, 5, 22, 46, 22, 0.30,
-                ("jungle",), ("wheat",),
-                "Mostly here for the bamboo."),
-        MobSpec("magma_cube", "Magma Cube", "🟠", "uncommon", 46, 15, 3, 24, 50, 24, 0.30,
-                ("nether",), ("slime_ball", "blaze_rod"),
-                "Bounces with malicious intent."),
-        # ----------------------------------------------------------- rare
-        MobSpec("witch", "Witch", "🧙", "rare", 60, 18, 5, 45, 90, 40, 0.24,
-                ("swamp", "forest"), ("gunpowder", "spider_eye", "emerald"),
-                "Sells potions, throws the bad ones."),
-        MobSpec("slime", "Slime", "🟩", "rare", 58, 14, 4, 40, 80, 36, 0.26,
-                ("swamp", "jungle"), ("slime_ball",),
-                "Splits the moment things get difficult."),
-        MobSpec("stray", "Stray", "🧊", "rare", 62, 19, 5, 46, 88, 40, 0.22,
-                ("taiga",), ("bone", "string"),
-                "A skeleton with a winter coat."),
-        MobSpec("pillager", "Pillager", "🏹", "rare", 68, 20, 6, 50, 96, 44, 0.20,
-                ("badlands", "plains"), ("emerald", "iron_ingot"),
-                "Definitely not here to help."),
-        MobSpec("enderman", "Enderman", "🟪", "rare", 72, 22, 6, 55, 105, 48, 0.18,
-                ("end", "plains", "forest"), ("ender_pearl",),
-                "Do not look directly at the customer."),
-        MobSpec("guardian", "Guardian", "🐟", "rare", 70, 21, 8, 52, 100, 46, 0.18,
-                ("ocean",), ("heart_of_the_sea", "string"),
-                "The ocean monument's laser-focused bouncer."),
-        MobSpec("piglin", "Piglin", "🐷", "rare", 66, 23, 7, 58, 108, 50, 0.18,
-                ("nether",), ("gold_ingot", "netherite_scrap"),
-                "Will trade. Will also absolutely fight."),
-        MobSpec("shulker", "Shulker", "🟣", "rare", 74, 19, 12, 56, 102, 48, 0.16,
-                ("end",), ("ender_pearl", "echo_shard"),
-                "A box with opinions about gravity."),
-        # ----------------------------------------------------------- epic
-        MobSpec("blaze", "Blaze", "🔥", "epic", 90, 28, 8, 90, 170, 80, 0.12,
-                ("nether",), ("blaze_rod", "gunpowder"),
-                "A floating bonfire with a grudge."),
-        MobSpec("ghast", "Ghast", "😢", "epic", 100, 30, 6, 95, 180, 85, 0.10,
-                ("nether",), ("ghast_tear", "gunpowder"),
-                "Cries. Fires explosives. Relatable."),
-        MobSpec("wither_skeleton", "Wither Skeleton", "☠️", "epic", 105, 34, 10, 100, 190, 90, 0.10,
-                ("nether",), ("bone", "netherite_scrap"),
-                "Tall, charred, and rude."),
-        MobSpec("ravager", "Ravager", "🐗", "epic", 130, 36, 14, 120, 220, 105, 0.08,
-                ("badlands",), ("leather", "emerald"),
-                "A very large problem with horns."),
-        MobSpec("elder_guardian", "Elder Guardian", "🐠", "epic", 150, 32, 18, 130, 240, 115, 0.07,
-                ("ocean",), ("heart_of_the_sea", "diamond"),
-                "The monument's grumpiest elder."),
-        MobSpec("hoglin", "Hoglin", "🐗", "epic", 120, 33, 12, 110, 210, 100, 0.09,
-                ("nether",), ("leather", "netherite_scrap"),
-                "Does not respect the concept of a queue."),
-        # ------------------------------------------------------ legendary
-        MobSpec("warden", "Warden", "🦑", "legendary", 220, 55, 25, 300, 520, 240, 0.04,
-                ("deep_dark",), ("echo_shard", "netherite_scrap", "diamond"),
-                "Listens for your footsteps. Then acts."),
-        MobSpec("ender_dragon", "Ender Dragon", "🐉", "legendary", 260, 60, 28, 380, 640, 300, 0.03,
-                ("end",), ("dragon_breath", "ender_pearl", "diamond"),
-                "The End's original landlord."),
-        MobSpec("wither", "Wither", "💀", "legendary", 240, 58, 26, 340, 600, 280, 0.03,
-                ("nether",), ("netherite_scrap", "ghast_tear", "bone"),
-                "Three heads, zero chill."),
-        # --------------------------------------------------------- mythic
-        MobSpec("giant", "Giant", "🗿", "mythic", 320, 70, 32, 600, 1000, 450, 0.01,
-                ("plains",), ("diamond", "netherite_scrap", "totem_of_undying"),
-                "A relic of an older, stranger world."),
-        MobSpec("ancient_guardian", "Ancient Guardian", "🔱", "mythic", 300, 66, 34, 550, 950, 420, 0.015,
-                ("ocean", "deep_dark"), ("heart_of_the_sea", "totem_of_undying", "echo_shard"),
-                "Something old sleeps beneath the current."),
+def _mob(
+    key: str,
+    name: str,
+    emoji: str,
+    rarity: str,
+    hp: int,
+    attack: int,
+    defense: int,
+    xp: int,
+    biomes: Sequence[str],
+    loot: Iterable[tuple[str, int, int, int]] = (),
+    *,
+    catchable: bool = True,
+) -> Mob:
+    return Mob(
+        key=key,
+        name=name,
+        emoji=emoji,
+        rarity=rarity,
+        hp=hp,
+        attack=attack,
+        defense=defense,
+        xp=xp,
+        biomes=tuple(biomes),
+        loot=tuple(loot),
+        catchable=catchable,
     )
+
+
+# Loot tuple format: (item name, chance in percent, min quantity, max quantity)
+MOBS: dict[str, Mob] = {
+    # Overworld
+    "pig": _mob("pig", "Pig", "🐷", "common", 60, 8, 3, 10, ("overworld",),
+                (("Raw Porkchop", 80, 1, 3),)),
+    "cow": _mob("cow", "Cow", "🐄", "common", 70, 9, 4, 12, ("overworld",),
+                (("Raw Beef", 80, 1, 3), ("Leather", 50, 1, 2))),
+    "sheep": _mob("sheep", "Sheep", "🐑", "common", 65, 8, 4, 10, ("overworld",),
+                  (("Mutton", 70, 1, 2), ("Wool", 60, 1, 3))),
+    "chicken": _mob("chicken", "Chicken", "🐔", "common", 45, 6, 2, 8, ("overworld",),
+                    (("Raw Chicken", 80, 1, 2), ("Feather", 50, 1, 2))),
+    "rabbit": _mob("rabbit", "Rabbit", "🐰", "uncommon", 40, 7, 2, 14, ("overworld",),
+                   (("Rabbit Hide", 45, 1, 2), ("Rabbit's Foot", 18, 1, 1))),
+    "wolf": _mob("wolf", "Wolf", "🐺", "uncommon", 85, 16, 6, 24, ("overworld",),
+                 (("Bone", 60, 1, 3), ("Wolf Fang", 25, 1, 1))),
+    "fox": _mob("fox", "Fox", "🦊", "uncommon", 70, 14, 5, 26, ("overworld",),
+                (("Sweet Berries", 45, 1, 3),)),
+    "panda": _mob("panda", "Panda", "🐼", "rare", 120, 18, 10, 40, ("overworld",),
+                  (("Bamboo", 65, 2, 5),)),
+    "polar_bear": _mob("polar_bear", "Polar Bear", "🐻‍❄️", "rare", 140, 22, 10, 48, ("overworld",),
+                       (("Fish", 55, 1, 3), ("Snowball", 40, 2, 4))),
+    "bee": _mob("bee", "Bee", "🐝", "uncommon", 45, 10, 3, 16, ("overworld",),
+                (("Honeycomb", 35, 1, 1), ("Honey Bottle", 25, 1, 1))),
+    "butterfly": _mob("butterfly", "Butterfly", "🦋", "common", 25, 3, 1, 6, ("overworld",)),
+    "tropical_fish": _mob("tropical_fish", "Tropical Fish", "🐠", "common", 30, 4, 2, 8, ("overworld",)),
+    "squid": _mob("squid", "Squid", "🐙", "common", 55, 5, 2, 12, ("overworld",),
+                  (("Ink Sac", 60, 1, 3),)),
+    "turtle": _mob("turtle", "Turtle", "🐢", "rare", 130, 9, 18, 34, ("overworld",),
+                   (("Scute", 30, 1, 1),)),
+    "spider": _mob("spider", "Spider", "🕷️", "uncommon", 80, 15, 5, 20, ("overworld",),
+                   (("String", 60, 1, 3), ("Spider Eye", 22, 1, 1))),
+    "zombie": _mob("zombie", "Zombie", "🧟", "uncommon", 95, 15, 6, 24, ("overworld",),
+                   (("Rotten Flesh", 70, 1, 3), ("Iron Ingot", 12, 1, 1))),
+    "skeleton": _mob("skeleton", "Skeleton", "🏹", "uncommon", 80, 18, 4, 24, ("overworld",),
+                     (("Bone", 70, 1, 3), ("Arrow", 55, 1, 5))),
+    "creeper": _mob("creeper", "Creeper", "💥", "rare", 70, 26, 3, 38, ("overworld",),
+                    (("Gunpowder", 70, 1, 3),)),
+    "enderman": _mob("enderman", "Enderman", "👁️", "epic", 110, 30, 8, 55, ("overworld", "end"),
+                     (("Ender Pearl", 45, 1, 2),)),
+    # Nether
+    "blaze": _mob("blaze", "Blaze", "🔥", "epic", 100, 32, 6, 62, ("nether",),
+                  (("Blaze Rod", 40, 1, 2),)),
+    "magma_cube": _mob("magma_cube", "Magma Cube", "🧱", "rare", 110, 20, 12, 34, ("nether",),
+                       (("Magma Cream", 35, 1, 2),)),
+    "wither_skeleton": _mob("wither_skeleton", "Wither Skeleton", "💀", "legendary", 150, 38, 14, 95, ("nether",),
+                            (("Wither Skeleton Skull", 8, 1, 1), ("Coal", 50, 1, 3))),
+    "ghast": _mob("ghast", "Ghast", "👻", "epic", 90, 34, 5, 70, ("nether",),
+                  (("Ghast Tear", 25, 1, 1), ("Gunpowder", 50, 1, 2))),
+    "hoglin": _mob("hoglin", "Hoglin", "🐗", "rare", 125, 24, 9, 45, ("nether",),
+                   (("Raw Porkchop", 60, 2, 4),)),
+    # End
+    "endermite": _mob("endermite", "Endermite", "🐛", "uncommon", 45, 14, 3, 22, ("end",)),
+    "shulker": _mob("shulker", "Shulker", "🟪", "epic", 120, 22, 20, 66, ("end",),
+                    (("Shulker Shell", 30, 1, 1),)),
+    "phantom": _mob("phantom", "Phantom", "🦇", "rare", 85, 24, 4, 44, ("end", "overworld"),
+                    (("Phantom Membrane", 35, 1, 1),)),
+    "ender_dragon": _mob("ender_dragon", "Ender Dragon", "🐉", "mythic", 420, 55, 22, 500, ("end",),
+                         (("Dragon Egg", 2, 1, 1), ("Dragon's Breath", 20, 1, 1)),
+                         catchable=False),
 }
 
 
+def biome_mobs(biome: str) -> list[Mob]:
+    """Return every mob that can spawn in ``biome`` (unknown biomes are empty)."""
+
+    return [mob for mob in MOBS.values() if biome in mob.biomes]
+
+
+def mob_by_name(name: str) -> Mob | None:
+    needle = (name or "").strip().lower()
+    if needle in MOBS:
+        return MOBS[needle]
+    for mob in MOBS.values():
+        if mob.name.lower() == needle or mob.emoji == name:
+            return mob
+    return None
+
+
 # ---------------------------------------------------------------------------
-# Weapons
+# Items, gear and consumables
 # ---------------------------------------------------------------------------
+
+# Emoji shown next to an item name in embeds.
+ITEM_EMOJI: dict[str, str] = {
+    "Raw Porkchop": "🥩", "Raw Beef": "🥩", "Mutton": "🍖", "Raw Chicken": "🍗",
+    "Leather": "🟫", "Wool": "🧶", "Feather": "🪶", "Rabbit Hide": "🟫",
+    "Rabbit's Foot": "🐾", "Bone": "🦴", "Wolf Fang": "🦷", "Sweet Berries": "🍓",
+    "Bamboo": "🎋", "Fish": "🐟", "Snowball": "❄️", "Honeycomb": "🍯",
+    "Honey Bottle": "🍯", "Ink Sac": "🖤", "Scute": "🛡️", "String": "🧵",
+    "Spider Eye": "👁️", "Rotten Flesh": "🧟", "Iron Ingot": "🔩", "Arrow": "🏹",
+    "Gunpowder": "💥", "Ender Pearl": "🟣", "Blaze Rod": "🔥", "Magma Cream": "🫧",
+    "Wither Skeleton Skull": "💀", "Ghast Tear": "💧", "Shulker Shell": "🟪",
+    "Phantom Membrane": "🦇", "Dragon Egg": "🥚", "Dragon's Breath": "🐉",
+    "Cobblestone": "🪨", "Coal": "⚫", "Iron Ore": "🪨", "Gold Ore": "🪨",
+    "Diamond": "💎", "Emerald": "🟢", "Ancient Debris": "🟤", "Gold Ingot": "🟡",
+    "Netherite Scrap": "⬛", "Elytra Fragment": "🪽", "Beacon": "🔆",
+    "Enchanted Book": "📘", "Golden Apple": "🍎", "Enchanted Golden Apple": "🍏",
+    "Cooked Beef": "🍖", "Oak Planks": "🪵", "Stone Bricks": "🧱",
+    "Wooden Crate": "📦", "Iron Crate": "📦", "Diamond Crate": "📦",
+    "Wooden Pickaxe": "⛏️", "Stone Pickaxe": "⛏️", "Iron Pickaxe": "⛏️",
+    "Diamond Pickaxe": "⛏️", "Netherite Pickaxe": "⛏️",
+    "Wooden Sword": "🗡️", "Stone Sword": "🗡️", "Iron Sword": "🗡️",
+    "Diamond Sword": "🗡️", "Netherite Sword": "🗡️",
+    "Leather Armor": "🥋", "Iron Armor": "🛡️", "Diamond Armor": "🛡️",
+    "Netherite Armor": "🛡️", "Luck Charm": "🍀", "Emerald Charm": "🟢",
+}
+
+DEFAULT_ITEM_EMOJI = "📦"
 
 
 @dataclass(frozen=True)
-class WeaponSpec:
-    key: str
+class Gear:
     name: str
-    emoji: str
+    slot: str
     rarity: str
-    attack: int
-    defense: int
     price: int
-    sell: int
-    description: str
+    attack: int = 0
+    defense: int = 0
+    mining: int = 0
+    luck: int = 0
+    durability: int = 0
 
 
-WEAPONS: dict[str, WeaponSpec] = {
-    w.key: w
-    for w in (
-        WeaponSpec("stick", "Stick", "🪵", "common", 1, 0, 25, 5, "Technically a weapon."),
-        WeaponSpec("wooden_sword", "Wooden Sword", "🗡️", "common", 4, 0, 100, 25, "A classic first attempt."),
-        WeaponSpec("stone_sword", "Stone Sword", "🗡️", "common", 6, 1, 250, 60, "Reliable, if unglamorous."),
-        WeaponSpec("wooden_axe", "Wooden Axe", "🪓", "common", 5, 0, 120, 30, "Chopping and chopping-adjacent."),
-        WeaponSpec("golden_sword", "Golden Sword", "⚔️", "uncommon", 7, 1, 500, 120, "Fast, shiny, fragile."),
-        WeaponSpec("iron_sword", "Iron Sword", "⚔️", "uncommon", 9, 2, 600, 150, "The dependable standard."),
-        WeaponSpec("iron_axe", "Iron Axe", "🪓", "uncommon", 10, 1, 700, 170, "Heavy but honest."),
-        WeaponSpec("bow", "Bow", "🏹", "uncommon", 8, 0, 550, 130, "Keeps arguments at range."),
-        WeaponSpec("crossbow", "Crossbow", "🎯", "rare", 12, 1, 1400, 340, "All the punch, more loading time."),
-        WeaponSpec("diamond_sword", "Diamond Sword", "💎", "rare", 14, 3, 1500, 380, "A very respectable flex."),
-        WeaponSpec("diamond_axe", "Diamond Axe", "🪓", "rare", 16, 2, 1700, 420, "Tree and foe alike."),
-        WeaponSpec("trident", "Trident", "🔱", "epic", 18, 4, 3200, 800, "Loyalty optional."),
-        WeaponSpec("netherite_sword", "Netherite Sword", "🗡️", "epic", 20, 5, 4000, 1000, "Forged to outlast the argument."),
-        WeaponSpec("netherite_axe", "Netherite Axe", "🪓", "epic", 22, 4, 4500, 1100, "A very final opinion."),
-        WeaponSpec("mace", "Mace", "🔨", "legendary", 26, 6, 9000, 2200, "Gravity does the rest."),
-        WeaponSpec("enchanted_trident", "Enchanted Trident", "🌊", "legendary", 24, 7, 8000, 2000, "Channeling a storm."),
-        WeaponSpec("dragon_slayer", "Dragon Slayer", "🐉", "mythic", 34, 9, 20000, 5000, "A blade with a very specific résumé."),
-    )
+def _gear(name, slot, rarity, price, *, attack=0, defense=0, mining=0, luck=0, durability=0):
+    return Gear(name, slot, rarity, price, attack, defense, mining, luck, durability)
+
+
+GEAR: dict[str, Gear] = {
+    "Wooden Pickaxe": _gear("Wooden Pickaxe", "pickaxe", "common", 250, mining=2, durability=60),
+    "Stone Pickaxe": _gear("Stone Pickaxe", "pickaxe", "common", 600, mining=4, durability=130),
+    "Iron Pickaxe": _gear("Iron Pickaxe", "pickaxe", "uncommon", 1_500, mining=7, durability=250),
+    "Diamond Pickaxe": _gear("Diamond Pickaxe", "pickaxe", "rare", 5_000, mining=11, durability=780),
+    "Netherite Pickaxe": _gear("Netherite Pickaxe", "pickaxe", "legendary", 20_000, mining=16, durability=1_500),
+    "Wooden Sword": _gear("Wooden Sword", "sword", "common", 200, attack=3, durability=60),
+    "Stone Sword": _gear("Stone Sword", "sword", "common", 500, attack=6, durability=130),
+    "Iron Sword": _gear("Iron Sword", "sword", "uncommon", 1_400, attack=10, durability=250),
+    "Diamond Sword": _gear("Diamond Sword", "sword", "rare", 4_500, attack=16, durability=780),
+    "Netherite Sword": _gear("Netherite Sword", "sword", "legendary", 18_000, attack=24, durability=1_500),
+    "Leather Armor": _gear("Leather Armor", "armor", "common", 400, defense=3, durability=80),
+    "Iron Armor": _gear("Iron Armor", "armor", "uncommon", 1_800, defense=7, durability=240),
+    "Diamond Armor": _gear("Diamond Armor", "armor", "rare", 6_000, defense=13, durability=720),
+    "Netherite Armor": _gear("Netherite Armor", "armor", "legendary", 22_000, defense=20, durability=1_400),
+    "Luck Charm": _gear("Luck Charm", "charm", "rare", 3_000, luck=3),
+    "Emerald Charm": _gear("Emerald Charm", "charm", "epic", 8_000, luck=6),
 }
 
-
-# ---------------------------------------------------------------------------
-# Pets / companions
-# ---------------------------------------------------------------------------
+SLOTS = ("pickaxe", "sword", "armor", "charm")
 
 
 @dataclass(frozen=True)
-class PetSpec:
-    key: str
+class Consumable:
     name: str
-    emoji: str
+    price: int
     rarity: str
-    attack: int
-    defense: int
-    health: int
-    coin_bonus: float
-    description: str
+    xp: int = 0
+    coins: int = 0
+    strength: int = 0
+    defense: int = 0
+    luck: int = 0
+    description: str = ""
 
 
-PETS: dict[str, PetSpec] = {
-    p.key: p
-    for p in (
-        PetSpec("cat", "Cat", "🐱", "common", 1, 1, 5, 0.05, "Supervises from a warm block."),
-        PetSpec("chicken_pet", "Chicken Companion", "🐤", "common", 0, 1, 5, 0.03, "Follows at exactly the wrong speed."),
-        PetSpec("wolf", "Wolf", "🐺", "uncommon", 4, 2, 10, 0.02, "Loyal, loud, and ready."),
-        PetSpec("fox", "Fox", "🦊", "uncommon", 3, 1, 5, 0.06, "Improves your loot luck by theft."),
-        PetSpec("bee", "Bee", "🐝", "uncommon", 1, 2, 5, 0.08, "Pollen-powered profit."),
-        PetSpec("snow_golem", "Snow Golem", "⛄", "uncommon", 2, 4, 10, 0.02, "Throws snowballs with conviction."),
-        PetSpec("parrot", "Parrot", "🦜", "rare", 2, 2, 5, 0.10, "Repeats the word 'profit'."),
-        PetSpec("axolotl", "Axolotl", "🦎", "rare", 2, 5, 25, 0.03, "Regenerates the whole party's mood."),
-        PetSpec("allay", "Allay", "🧚", "rare", 1, 3, 10, 0.14, "Collects loose emeralds."),
-        PetSpec("baby_zombie", "Baby Zombie", "🧟", "rare", 6, 2, 10, 0.02, "Small, fast, and embarrassing to lose to."),
-        PetSpec("iron_golem", "Iron Golem", "🤖", "epic", 6, 10, 30, 0.02, "A walking security deposit."),
-        PetSpec("endermite", "Endermite", "🪲", "epic", 8, 4, 15, 0.05, "Chews through teleportation."),
-        PetSpec("wither_skeleton_pet", "Wither Skeleton Cub", "☠️", "legendary", 12, 7, 25, 0.05, "A deeply questionable companion."),
-        PetSpec("ender_dragon_pet", "Ender Dragonling", "🐲", "mythic", 18, 12, 50, 0.20, "Impossibly small. Impossibly smug."),
-    )
+CONSUMABLES: dict[str, Consumable] = {
+    "Cooked Beef": Consumable("Cooked Beef", 60, "common", xp=15, description="A hearty meal that grants a little XP."),
+    "Golden Apple": Consumable("Golden Apple", 600, "uncommon", xp=120, strength=1, description="Restores vigour and permanently raises strength by 1."),
+    "Enchanted Golden Apple": Consumable("Enchanted Golden Apple", 4_500, "legendary", xp=600, strength=2, defense=2, luck=1, description="A rare feast that raises three stats."),
+    "Enchanted Book": Consumable("Enchanted Book", 2_500, "rare", xp=450, description="Studying it grants a burst of XP."),
+    "Honey Bottle": Consumable("Honey Bottle", 120, "common", xp=40, description="Sweet and soothing; grants XP."),
 }
 
-
-# ---------------------------------------------------------------------------
-# Biomes
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class BiomeSpec:
-    key: str
-    name: str
-    emoji: str
-    level_req: int
-    description: str
-    mobs: tuple[str, ...]
-
-
-BIOMES: dict[str, BiomeSpec] = {
-    b.key: b
-    for b in (
-        BiomeSpec("plains", "Plains", "🌾", 1, "Open grass, wandering animals, occasional trouble.", (
-            "chicken", "cow", "pig", "sheep", "zombie", "skeleton", "creeper", "pillager", "giant")),
-        BiomeSpec("forest", "Forest", "🌲", 1, "Dense trees and things hiding between them.", (
-            "chicken", "wolf", "fox", "spider", "skeleton", "creeper", "witch", "enderman", "bee")),
-        BiomeSpec("taiga", "Taiga", "🌨️", 2, "Cold pines, colder skeletons.", (
-            "rabbit", "wolf", "fox", "stray", "skeleton", "creeper", "sheep")),
-        BiomeSpec("desert", "Desert", "🏜️", 2, "Sun-bleached ruins and very dry enemies.", (
-            "rabbit", "husk", "skeleton", "pillager")),
-        BiomeSpec("swamp", "Swamp", "🐸", 3, "Murky water, witches, and things that squelch.", (
-            "frog", "zombie", "drowned", "witch", "slime", "spider")),
-        BiomeSpec("jungle", "Jungle", "🌴", 3, "Parrots, pandas, and too many spiders.", (
-            "parrot", "panda", "spider", "slime", "frog", "ocelot")),
-        BiomeSpec("badlands", "Badlands", "🟥", 4, "Red stone and redder tempers.", (
-            "husk", "pillager", "ravager", "skeleton")),
-        BiomeSpec("ocean", "Ocean", "🌊", 4, "Guardians patrol the deep.", (
-            "squid", "drowned", "guardian", "elder_guardian", "ancient_guardian")),
-        BiomeSpec("nether", "Nether", "🔥", 5, "Heat, gold, and things that do not negotiate.", (
-            "magma_cube", "piglin", "blaze", "ghast", "wither_skeleton", "hoglin", "wither")),
-        BiomeSpec("end", "The End", "🌌", 6, "Void islands and the original final boss.", (
-            "enderman", "shulker", "ender_dragon")),
-        BiomeSpec("deep_dark", "Deep Dark", "🕳️", 7, "Do not make a sound.", (
-            "warden", "ancient_guardian", "enderman")),
-    )
+# Materials that can be sold even though they are not in the shop.
+BASE_SELL: dict[str, int] = {
+    "Cobblestone": 3, "Coal": 8, "Iron Ore": 12, "Gold Ore": 20, "Diamond": 450,
+    "Emerald": 600, "Ancient Debris": 1_200, "Iron Ingot": 40, "Gold Ingot": 90,
+    "Netherite Scrap": 900, "Elytra Fragment": 2_500, "Beacon": 5_000,
+    "Enchanted Book": 1_200, "Golden Apple": 300, "Enchanted Golden Apple": 2_200,
+    "Cooked Beef": 25, "Oak Planks": 6, "Stone Bricks": 10,
 }
-
 
 # ---------------------------------------------------------------------------
 # Crates
 # ---------------------------------------------------------------------------
 
-
-@dataclass(frozen=True)
-class CrateRoll:
-    kind: str  # coins | material | weapon | pet | mob
-    key: str
-    weight: float
-    min_qty: int = 1
-    max_qty: int = 1
-
-
-@dataclass(frozen=True)
-class CrateSpec:
-    key: str
-    name: str
-    emoji: str
-    price: int
-    description: str
-    rolls: tuple[CrateRoll, ...]
-
-
-CRATES: dict[str, CrateSpec] = {
-    c.key: c
-    for c in (
-        CrateSpec("oak_crate", "Oak Crate", "📦", 500, "A humble crate with humble dreams.", (
-            CrateRoll("coins", "", 35, 100, 400),
-            CrateRoll("material", "rotten_flesh", 15, 1, 3),
-            CrateRoll("material", "bone", 12, 1, 3),
-            CrateRoll("material", "string", 10, 1, 3),
-            CrateRoll("material", "leather", 8, 1, 2),
-            CrateRoll("weapon", "wooden_sword", 10, 1, 1),
-            CrateRoll("weapon", "stone_sword", 6, 1, 1),
-            CrateRoll("mob", "chicken", 3, 1, 1),
-            CrateRoll("mob", "cow", 1, 1, 1),
-        )),
-        CrateSpec("iron_crate", "Iron Crate", "🧰", 1500, "Reinforced, sensible, mildly lucky.", (
-            CrateRoll("coins", "", 30, 300, 900),
-            CrateRoll("material", "iron_ingot", 18, 1, 4),
-            CrateRoll("material", "gunpowder", 12, 1, 3),
-            CrateRoll("material", "emerald", 8, 1, 2),
-            CrateRoll("weapon", "iron_sword", 10, 1, 1),
-            CrateRoll("weapon", "iron_axe", 7, 1, 1),
-            CrateRoll("weapon", "bow", 6, 1, 1),
-            CrateRoll("pet", "wolf", 4, 1, 1),
-            CrateRoll("mob", "skeleton", 3, 1, 1),
-            CrateRoll("mob", "creeper", 2, 1, 1),
-        )),
-        CrateSpec("gold_crate", "Gold Crate", "🟨", 3000, "Shiny enough to attract piglins.", (
-            CrateRoll("coins", "", 28, 700, 1800),
-            CrateRoll("material", "gold_ingot", 18, 1, 4),
-            CrateRoll("material", "emerald", 12, 1, 3),
-            CrateRoll("material", "blaze_rod", 8, 1, 2),
-            CrateRoll("weapon", "golden_sword", 8, 1, 1),
-            CrateRoll("weapon", "crossbow", 8, 1, 1),
-            CrateRoll("pet", "bee", 5, 1, 1),
-            CrateRoll("pet", "snow_golem", 4, 1, 1),
-            CrateRoll("mob", "witch", 4, 1, 1),
-            CrateRoll("mob", "piglin", 3, 1, 1),
-            CrateRoll("mob", "blaze", 2, 1, 1),
-        )),
-        CrateSpec("diamond_crate", "Diamond Crate", "💎", 7500, "The classic flex, now in box form.", (
-            CrateRoll("coins", "", 25, 1500, 4000),
-            CrateRoll("material", "diamond", 18, 1, 3),
-            CrateRoll("material", "ender_pearl", 12, 1, 3),
-            CrateRoll("material", "heart_of_the_sea", 6, 1, 1),
-            CrateRoll("weapon", "diamond_sword", 10, 1, 1),
-            CrateRoll("weapon", "diamond_axe", 8, 1, 1),
-            CrateRoll("pet", "axolotl", 6, 1, 1),
-            CrateRoll("pet", "allay", 5, 1, 1),
-            CrateRoll("pet", "baby_zombie", 4, 1, 1),
-            CrateRoll("mob", "enderman", 4, 1, 1),
-            CrateRoll("mob", "guardian", 3, 1, 1),
-            CrateRoll("mob", "shulker", 2, 1, 1),
-        )),
-        CrateSpec("netherite_crate", "Netherite Crate", "⬛", 20000, "Ancient debris, ancient luck.", (
-            CrateRoll("coins", "", 22, 4000, 9000),
-            CrateRoll("material", "netherite_scrap", 16, 1, 3),
-            CrateRoll("material", "ghast_tear", 10, 1, 2),
-            CrateRoll("material", "totem_of_undying", 4, 1, 1),
-            CrateRoll("weapon", "netherite_sword", 10, 1, 1),
-            CrateRoll("weapon", "netherite_axe", 8, 1, 1),
-            CrateRoll("weapon", "trident", 7, 1, 1),
-            CrateRoll("pet", "iron_golem", 6, 1, 1),
-            CrateRoll("pet", "endermite", 5, 1, 1),
-            CrateRoll("mob", "wither_skeleton", 5, 1, 1),
-            CrateRoll("mob", "ravager", 4, 1, 1),
-            CrateRoll("mob", "warden", 2, 1, 1),
-            CrateRoll("mob", "wither", 1, 1, 1),
-        )),
-        CrateSpec("ender_crate", "Ender Crate", "🌌", 50000, "Contains things that should not fit.", (
-            CrateRoll("coins", "", 18, 10000, 22000),
-            CrateRoll("material", "echo_shard", 14, 1, 3),
-            CrateRoll("material", "totem_of_undying", 8, 1, 2),
-            CrateRoll("material", "netherite_scrap", 10, 1, 3),
-            CrateRoll("weapon", "mace", 8, 1, 1),
-            CrateRoll("weapon", "enchanted_trident", 7, 1, 1),
-            CrateRoll("weapon", "dragon_slayer", 2, 1, 1),
-            CrateRoll("pet", "wither_skeleton_pet", 6, 1, 1),
-            CrateRoll("pet", "ender_dragon_pet", 2, 1, 1),
-            CrateRoll("mob", "ender_dragon", 4, 1, 1),
-            CrateRoll("mob", "ancient_guardian", 3, 1, 1),
-            CrateRoll("mob", "giant", 1, 1, 1),
-        )),
-    )
+CRATES: dict[str, dict[str, object]] = {
+    "Wooden Crate": {
+        "price": 750,
+        "emoji": "📦",
+        "description": "Cheap village stock: stone, coal and the odd ingot.",
+        "loot": (
+            ("Cobblestone", 400, 8, 20),
+            ("Coal", 250, 3, 8),
+            ("Oak Planks", 180, 4, 10),
+            ("Iron Ingot", 90, 1, 3),
+            ("Golden Apple", 18, 1, 1),
+        ),
+    },
+    "Iron Crate": {
+        "price": 3_000,
+        "emoji": "🎁",
+        "description": "A sturdy chest with ingots, gear and a shot at a diamond.",
+        "loot": (
+            ("Iron Ingot", 300, 4, 10),
+            ("Gold Ingot", 200, 2, 6),
+            ("Diamond", 70, 1, 2),
+            ("Iron Sword", 35, 1, 1),
+            ("Enchanted Book", 15, 1, 1),
+        ),
+    },
+    "Diamond Crate": {
+        "price": 12_000,
+        "emoji": "💠",
+        "description": "Deepslate treasure: diamonds, netherite and rare gear.",
+        "loot": (
+            ("Diamond", 260, 3, 8),
+            ("Netherite Scrap", 120, 1, 3),
+            ("Diamond Sword", 45, 1, 1),
+            ("Elytra Fragment", 18, 1, 1),
+            ("Beacon", 4, 1, 1),
+        ),
+    },
 }
+
+
+def crate_loot(name: str) -> tuple[tuple[str, int, int, int], ...]:
+    crate = CRATES.get(_canonical(name))
+    return tuple(crate["loot"]) if crate else ()
 
 
 # ---------------------------------------------------------------------------
 # Shop
 # ---------------------------------------------------------------------------
 
-
-@dataclass(frozen=True)
-class ShopEntry:
-    key: str
-    name: str
-    emoji: str
-    price: int
-    kind: str  # weapon | crate | pet | material | consumable
-    description: str
+# kind is stored on RPGItem: "crate", "gear", "shop" or "charm".
+SHOP: dict[str, dict[str, object]] = {}
 
 
-SHOP: dict[str, ShopEntry] = {
-    e.key: e
-    for e in (
-        ShopEntry("wooden_sword", "Wooden Sword", "🗡️", 100, "weapon", "A first step."),
-        ShopEntry("stone_sword", "Stone Sword", "🗡️", 250, "weapon", "Better than a stick."),
-        ShopEntry("iron_sword", "Iron Sword", "⚔️", 600, "weapon", "The reliable choice."),
-        ShopEntry("diamond_sword", "Diamond Sword", "💎", 1500, "weapon", "A serious upgrade."),
-        ShopEntry("netherite_sword", "Netherite Sword", "🗡️", 4000, "weapon", "Endgame energy."),
-        ShopEntry("bow", "Bow", "🏹", 550, "weapon", "Ranged persuasion."),
-        ShopEntry("crossbow", "Crossbow", "🎯", 1400, "weapon", "Slower, harder hitting."),
-        ShopEntry("oak_crate", "Oak Crate", "📦", 500, "crate", "A starter crate."),
-        ShopEntry("iron_crate", "Iron Crate", "🧰", 1500, "crate", "Better odds."),
-        ShopEntry("gold_crate", "Gold Crate", "🟨", 3000, "crate", "Shiny odds."),
-        ShopEntry("diamond_crate", "Diamond Crate", "💎", 7500, "crate", "Serious odds."),
-        ShopEntry("netherite_crate", "Netherite Crate", "⬛", 20000, "crate", "Endgame odds."),
-        ShopEntry("golden_apple", "Golden Apple", "🍎", 800, "consumable", "Restores 50 health."),
-        ShopEntry("healing_potion", "Healing Potion", "🧪", 400, "consumable", "Restores 25 health."),
-        ShopEntry("wolf", "Wolf", "🐺", 2000, "pet", "A loyal companion."),
-        ShopEntry("cat", "Cat", "🐱", 1000, "pet", "A judgmental companion."),
-        ShopEntry("axolotl", "Axolotl", "🦎", 6000, "pet", "A regenerative companion."),
-        ShopEntry("allay", "Allay", "🧚", 9000, "pet", "A profit-minded companion."),
-    )
-}
+def _register_shop() -> None:
+    for name, crate in CRATES.items():
+        SHOP[name] = {
+            "kind": "crate",
+            "price": int(crate["price"]),
+            "rarity": "rare" if "Diamond" in name else ("uncommon" if "Iron" in name else "common"),
+        }
+    for name, gear in GEAR.items():
+        SHOP[name] = {
+            "kind": "charm" if gear.slot == "charm" else "gear",
+            "price": gear.price,
+            "rarity": gear.rarity,
+            "slot": gear.slot,
+        }
+    for name, item in CONSUMABLES.items():
+        SHOP[name] = {
+            "kind": "shop",
+            "price": item.price,
+            "rarity": item.rarity,
+        }
 
-CONSUMABLES = {
-    "golden_apple": 50,
-    "healing_potion": 25,
-}
+
+_register_shop()
 
 
 # ---------------------------------------------------------------------------
 # Quests
 # ---------------------------------------------------------------------------
 
+QUESTS: tuple[dict[str, object], ...] = (
+    {
+        "code": "first_steps",
+        "name": "A Miner's Start",
+        "description": "Mine 10 times to learn the pickaxe.",
+        "type": "main",
+        "objective_type": "mine",
+        "objective_target": None,
+        "objective_count": 10,
+        "reward_xp": 150,
+        "reward_coins": 500,
+        "reward_items": {"Coal": 3},
+    },
+    {
+        "code": "hunt_small_game",
+        "name": "Small Game Hunter",
+        "description": "Hunt 10 times in any biome.",
+        "type": "daily",
+        "objective_type": "hunt",
+        "objective_target": None,
+        "objective_count": 10,
+        "reward_xp": 200,
+        "reward_coins": 750,
+        "reward_items": {"Raw Beef": 4},
+    },
+    {
+        "code": "zombie_problem",
+        "name": "The Zombie Problem",
+        "description": "Defeat 5 zombies in battle.",
+        "type": "daily",
+        "objective_type": "defeat",
+        "objective_target": "Zombie",
+        "objective_count": 5,
+        "reward_xp": 250,
+        "reward_coins": 900,
+        "reward_items": {"Iron Ingot": 2},
+    },
+    {
+        "code": "crate_opener",
+        "name": "Crate Expectations",
+        "description": "Open 5 crates.",
+        "type": "weekly",
+        "objective_type": "crate",
+        "objective_target": None,
+        "objective_count": 5,
+        "reward_xp": 300,
+        "reward_coins": 1_200,
+        "reward_items": {"Iron Crate": 1},
+    },
+    {
+        "code": "emerald_hoarder",
+        "name": "Emerald Hoarder",
+        "description": "Hold 25,000 emeralds in wallet and bank together.",
+        "type": "main",
+        "objective_type": "coins",
+        "objective_target": None,
+        "objective_count": 25_000,
+        "reward_xp": 500,
+        "reward_coins": 2_000,
+        "reward_items": {"Emerald": 2},
+    },
+    {
+        "code": "dragon_slayer",
+        "name": "Dragon Slayer",
+        "description": "Defeat the Ender Dragon once.",
+        "type": "main",
+        "objective_type": "defeat",
+        "objective_target": "Ender Dragon",
+        "objective_count": 1,
+        "reward_xp": 2_000,
+        "reward_coins": 10_000,
+        "reward_items": {"Diamond": 5},
+    },
+)
 
-@dataclass(frozen=True)
-class QuestTemplate:
-    key: str
-    name: str
-    metric: str  # hunt | catch | battle | win | crate | sell | earn
-    target: int
-    reward_coins: int
-    reward_xp: int
-    description: str
 
+# ---------------------------------------------------------------------------
+# Achievements
+# ---------------------------------------------------------------------------
 
-QUESTS: dict[str, QuestTemplate] = {
-    q.key: q
-    for q in (
-        QuestTemplate("hunt_5", "First Sweep", "hunt", 5, 300, 60, "Hunt 5 times."),
-        QuestTemplate("hunt_15", "Biome Regular", "hunt", 15, 800, 150, "Hunt 15 times."),
-        QuestTemplate("catch_3", "Collector", "catch", 3, 500, 100, "Catch 3 mobs."),
-        QuestTemplate("catch_8", "Zookeeper", "catch", 8, 1200, 240, "Catch 8 mobs."),
-        QuestTemplate("battle_3", "Sparring", "battle", 3, 400, 80, "Fight 3 battles."),
-        QuestTemplate("win_2", "Winner", "win", 2, 700, 140, "Win 2 battles."),
-        QuestTemplate("crate_1", "Unboxing", "crate", 1, 600, 120, "Open 1 crate."),
-        QuestTemplate("crate_3", "Crate Rush", "crate", 3, 1500, 300, "Open 3 crates."),
-        QuestTemplate("sell_5", "Merchant", "sell", 5, 450, 90, "Sell 5 items."),
-        QuestTemplate("earn_1000", "Emerald Earner", "earn", 1000, 900, 180, "Earn 1,000 emeralds."),
-        QuestTemplate("earn_5000", "Trade Baron", "earn", 5000, 2500, 500, "Earn 5,000 emeralds."),
-    )
-}
-
-DAILY_QUEST_COUNT = 3
+ACHIEVEMENTS: tuple[dict[str, object], ...] = (
+    {
+        "code": "first_mine",
+        "name": "First Swing",
+        "description": "Mine for the first time.",
+        "category": "mining",
+        "requirement_type": "mines",
+        "requirement_count": 1,
+        "reward_xp": 50,
+        "reward_coins": 150,
+        "icon_emoji": "⛏️",
+    },
+    {
+        "code": "miner_100",
+        "name": "Deep Dweller",
+        "description": "Mine 100 times.",
+        "category": "mining",
+        "requirement_type": "mines",
+        "requirement_count": 100,
+        "reward_xp": 500,
+        "reward_coins": 2_000,
+        "icon_emoji": "🪨",
+    },
+    {
+        "code": "first_hunt",
+        "name": "Into the Wild",
+        "description": "Complete your first hunt.",
+        "category": "hunting",
+        "requirement_type": "hunts",
+        "requirement_count": 1,
+        "reward_xp": 50,
+        "reward_coins": 150,
+        "icon_emoji": "🏹",
+    },
+    {
+        "code": "hunter_100",
+        "name": "Apex Predator",
+        "description": "Complete 100 hunts.",
+        "category": "hunting",
+        "requirement_type": "hunts",
+        "requirement_count": 100,
+        "reward_xp": 600,
+        "reward_coins": 2_500,
+        "icon_emoji": "🐺",
+    },
+    {
+        "code": "first_pet",
+        "name": "Tamed",
+        "description": "Catch your first pet.",
+        "category": "collection",
+        "requirement_type": "pets_caught",
+        "requirement_count": 1,
+        "reward_xp": 75,
+        "reward_coins": 200,
+        "icon_emoji": "🐾",
+    },
+    {
+        "code": "zookeeper",
+        "name": "Zookeeper",
+        "description": "Collect 25 different pets.",
+        "category": "collection",
+        "requirement_type": "pets_caught",
+        "requirement_count": 25,
+        "reward_xp": 800,
+        "reward_coins": 4_000,
+        "icon_emoji": "🦁",
+    },
+    {
+        "code": "first_win",
+        "name": "Blooded",
+        "description": "Win your first battle.",
+        "category": "battle",
+        "requirement_type": "battle_wins",
+        "requirement_count": 1,
+        "reward_xp": 100,
+        "reward_coins": 300,
+        "icon_emoji": "⚔️",
+    },
+    {
+        "code": "champion",
+        "name": "Champion of the Realm",
+        "description": "Win 50 battles.",
+        "category": "battle",
+        "requirement_type": "battle_wins",
+        "requirement_count": 50,
+        "reward_xp": 1_000,
+        "reward_coins": 5_000,
+        "icon_emoji": "🏆",
+    },
+    {
+        "code": "rich",
+        "name": "Emerald Baron",
+        "description": "Hold 100,000 emeralds.",
+        "category": "economy",
+        "requirement_type": "total_coins",
+        "requirement_count": 100_000,
+        "reward_xp": 1_000,
+        "reward_coins": 5_000,
+        "icon_emoji": "🟢",
+    },
+)
 
 
 # ---------------------------------------------------------------------------
@@ -553,139 +555,99 @@ DAILY_QUEST_COUNT = 3
 # ---------------------------------------------------------------------------
 
 
-def get_mob(key: str) -> MobSpec | None:
-    return MOBS.get((key or "").strip().lower().replace(" ", "_"))
+def _canonical(name: str) -> str:
+    """Case-insensitive lookup that also accepts snake_case crate keys."""
+
+    raw = (name or "").strip()
+    if raw in SHOP or raw in CRATES or raw in GEAR or raw in CONSUMABLES:
+        return raw
+    needle = raw.lower().replace("_", " ")
+    for table in (SHOP, CRATES, GEAR, CONSUMABLES):
+        for key in table:
+            if key.lower() == needle:
+                return key
+    return raw
 
 
-def get_weapon(key: str) -> WeaponSpec | None:
-    return WEAPONS.get((key or "").strip().lower().replace(" ", "_"))
+def canonical_name(name: str) -> str:
+    return _canonical(name)
 
 
-def get_pet(key: str) -> PetSpec | None:
-    return PETS.get((key or "").strip().lower().replace(" ", "_"))
+def item_emoji(name: str) -> str:
+    if name in ITEM_EMOJI:
+        return ITEM_EMOJI[name]
+    mob = mob_by_name(name)
+    if mob:
+        return mob.emoji
+    return DEFAULT_ITEM_EMOJI
 
 
-def get_biome(key: str) -> BiomeSpec | None:
-    return BIOMES.get((key or "").strip().lower().replace(" ", "_"))
+def item_rarity(name: str) -> str:
+    key = _canonical(name)
+    if key in GEAR:
+        return GEAR[key].rarity
+    if key in CONSUMABLES:
+        return CONSUMABLES[key].rarity
+    if key in SHOP:
+        return str(SHOP[key].get("rarity", "common"))
+    mob = mob_by_name(name)
+    if mob:
+        return mob.rarity
+    return "common"
 
 
-def get_crate(key: str) -> CrateSpec | None:
-    return CRATES.get((key or "").strip().lower().replace(" ", "_"))
+def item_sell_value(name: str) -> int:
+    key = _canonical(name)
+    if key in SHOP:
+        return max(1, int(SHOP[key]["price"]) // 2)
+    if key in BASE_SELL:
+        return BASE_SELL[key]
+    if key in GEAR:
+        return max(1, GEAR[key].price // 2)
+    return 5
 
 
-def get_material(key: str) -> MaterialSpec | None:
-    return MATERIALS.get((key or "").strip().lower().replace(" ", "_"))
+def shop_entry(name: str) -> dict[str, object] | None:
+    key = _canonical(name)
+    entry = SHOP.get(key)
+    return dict(entry) if entry else None
 
 
-def get_quest(key: str) -> QuestTemplate | None:
-    return QUESTS.get((key or "").strip().lower().replace(" ", "_"))
+def rarity_emoji(rarity: str) -> str:
+    return str(RARITIES.get(rarity, RARITIES["common"])["emoji"])
 
 
-def item_name(kind: str, key: str) -> str:
-    if kind == "mob":
-        spec = get_mob(key)
-    elif kind == "weapon":
-        spec = get_weapon(key)
-    elif kind == "pet":
-        spec = get_pet(key)
-    elif kind == "material":
-        spec = get_material(key)
-    elif kind == "crate":
-        spec = get_crate(key)
-    else:
-        spec = None
-    return spec.name if spec is not None else key.replace("_", " ").title()
+def rarity_colour(rarity: str) -> int:
+    return int(RARITIES.get(rarity, RARITIES["common"])["colour"])
 
 
-def item_emoji(kind: str, key: str) -> str:
-    if kind == "mob":
-        spec = get_mob(key)
-    elif kind == "weapon":
-        spec = get_weapon(key)
-    elif kind == "pet":
-        spec = get_pet(key)
-    elif kind == "material":
-        spec = get_material(key)
-    elif kind == "crate":
-        spec = get_crate(key)
-    else:
-        spec = None
-    return spec.emoji if spec is not None else "❔"
+def weighted_choice(rng, entries: Sequence[tuple[T, int]]) -> T:
+    """Pick one entry from ``(value, weight)`` pairs using ``rng``."""
 
-
-def item_rarity(kind: str, key: str) -> str:
-    if kind == "mob":
-        spec = get_mob(key)
-    elif kind == "weapon":
-        spec = get_weapon(key)
-    elif kind == "pet":
-        spec = get_pet(key)
-    elif kind == "material":
-        spec = get_material(key)
-    elif kind == "crate":
-        spec = get_crate(key)
-    else:
-        spec = None
-    return spec.rarity if spec is not None else "common"
-
-
-def item_sell_value(kind: str, key: str) -> int:
-    if kind == "mob":
-        spec = get_mob(key)
-        if spec is None:
-            return 0
-        base = (spec.min_coins + spec.max_coins) // 2
-        return max(1, int(base * rarity(spec.rarity).sell_multiplier))
-    if kind == "weapon":
-        spec = get_weapon(key)
-        return spec.sell if spec is not None else 0
-    if kind == "pet":
-        spec = get_pet(key)
-        if spec is None:
-            return 0
-        return max(1, int(120 * rarity(spec.rarity).sell_multiplier))
-    if kind == "material":
-        spec = get_material(key)
-        return spec.sell if spec is not None else 0
-    if kind == "crate":
-        spec = get_crate(key)
-        return int(spec.price * 0.6) if spec is not None else 0
-    return 0
-
-
-def weighted_choice(entries, rng: random.Random | None = None):
-    """Return an entry using its ``weight`` attribute."""
-    rng = rng or random
-    entries = list(entries)
     if not entries:
-        return None
-    total = sum(max(0.0, float(getattr(entry, "weight", 0))) for entry in entries)
+        raise ValueError("weighted_choice needs at least one entry")
+    total = sum(max(0, weight) for _, weight in entries)
     if total <= 0:
-        return rng.choice(entries)
+        return entries[0][0]
     roll = rng.uniform(0, total)
-    upto = 0.0
-    for entry in entries:
-        upto += max(0.0, float(getattr(entry, "weight", 0)))
-        if roll <= upto:
-            return entry
-    return entries[-1]
+    cursor = 0.0
+    for value, weight in entries:
+        cursor += max(0, weight)
+        if roll <= cursor:
+            return value
+    return entries[-1][0]
 
 
-def biome_mobs(biome: BiomeSpec) -> list[MobSpec]:
-    return [MOBS[key] for key in biome.mobs if key in MOBS]
+def level_for_xp(xp: int) -> int:
+    """Square-root style curve: level 1 at 0 XP, level 2 at 100, 3 at 400 ..."""
+
+    if xp <= 0:
+        return 1
+    level = 1
+    while xp >= 100 * level * level:
+        level += 1
+    return level
 
 
-def pick_mob(biome: BiomeSpec, rng: random.Random | None = None) -> MobSpec:
-    mobs = biome_mobs(biome)
-    # Weight each mob by its rarity weight so legendary spawns stay rare.
-    return weighted_choice(
-        [type("_Entry", (), {"mob": mob, "weight": rarity(mob.rarity).weight})() for mob in mobs],
-        rng,
-    ).mob
-
-
-def pick_weapon_for_rarity(rarity_key: str, rng: random.Random | None = None) -> WeaponSpec | None:
-    pool = [weapon for weapon in WEAPONS.values() if weapon.rarity == rarity_key]
-    if not pool:
-        pool = list(WEAPONS.values())
-    return (rng or random).choice(pool) if pool else None
+def xp_for_level(level: int) -> int:
+    return 100 * max(0, level - 1) ** 2

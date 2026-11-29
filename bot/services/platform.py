@@ -134,11 +134,17 @@ class PlatformService:
             r=await s.execute(update(Suggestion).where(Suggestion.guild_id==guild_id,Suggestion.id==suggestion_id).values(status=status)); await s.commit(); return r.rowcount
     async def balance(self,guild_id,user_id):
         async with self.db.session() as s:
-            r=await s.execute(select(Economy).where(Economy.guild_id==guild_id,Economy.user_id==user_id)); row=r.scalar_one_or_none(); return row.balance if row else 0
+            r=await s.execute(select(Economy).where(Economy.guild_id==guild_id,Economy.user_id==user_id)); row=r.scalar_one_or_none()
+            # ``wallet`` is the ledger-authoritative column; ``balance`` is kept in
+            # sync only for older readers. Legacy rows created before the ledger
+            # migration have wallet=0 and a meaningful balance, so fall back.
+            if row is None:
+                return 0
+            return row.wallet if row.wallet or not row.balance else row.balance
     async def change_balance(self,guild_id,user_id,delta):
         async with self.db.session() as s:
             # Establish the row without racing another pod, then lock it for the read/modify/write.
-            seed = pg_insert(Economy).values(guild_id=guild_id, user_id=user_id, balance=0).on_conflict_do_nothing(
+            seed = pg_insert(Economy).values(guild_id=guild_id, user_id=user_id, balance=0, wallet=0, bank=0).on_conflict_do_nothing(
                 index_elements=['guild_id', 'user_id']
             )
             await s.execute(seed)
@@ -146,6 +152,9 @@ class PlatformService:
                 select(Economy).where(Economy.guild_id == guild_id, Economy.user_id == user_id).with_for_update()
             )
             row = r.scalar_one()
-            row.balance = max(0, row.balance + delta)
+            current = row.wallet if row.wallet or not row.balance else row.balance
+            next_wallet = max(0, current + delta)
+            row.wallet = next_wallet
+            row.balance = next_wallet
             await s.commit()
-            return row.balance
+            return next_wallet

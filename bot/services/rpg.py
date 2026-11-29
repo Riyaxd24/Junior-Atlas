@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from bot.models import (
     Economy,
+    EconomyTransaction,
     RPGItem,
     RPGStats,
     RPGMob,
@@ -59,8 +60,15 @@ class BattleResult:
 
 
 class RPGService:
-    def __init__(self, db):
+    def __init__(self, db, economy=None, cache=None, limiter=None):
         self.db = db
+        # ``economy`` is the ledger-authoritative service.  When it is supplied
+        # the RPG delegates every coin movement to it instead of touching the
+        # ``Economy`` row directly, so a single wallet ledger stays the source of
+        # truth for both surfaces.
+        self.economy = economy
+        self.cache = cache
+        self.limiter = limiter
 
         # Mob definitions for hunting (emoji, weight, xp, loot_table)
         self.HUNTING_MOBS = [
@@ -271,85 +279,176 @@ class RPGService:
 
     # ==================== Bank System ====================
     async def bank_deposit(self, guild_id: int, user_id: int, amount: int) -> tuple[bool, str, int]:
-        """Deposit coins into bank."""
+        """Deposit emeralds from the wallet into the bank.
+
+        ``wallet`` is the ledger-authoritative column; ``balance`` is kept in
+        sync for legacy readers and every movement is written to the ledger.
+        """
         if amount <= 0:
             return False, "Amount must be positive.", 0
 
+        if self.economy is not None:
+            try:
+                wallet, bank = await self.economy.deposit(guild_id, user_id, amount)
+            except ValueError as error:
+                return False, str(error), 0
+            return True, f"Deposited **{amount:,} emeralds** into the bank.", bank
+
         async with self.db.session() as s:
-            economy = (await s.execute(
-                select(Economy).where(Economy.guild_id == guild_id, Economy.user_id == user_id)
-            )).scalar_one_or_none()
+            account = await self._locked_account(s, guild_id, user_id)
+            if account.wallet < amount:
+                return False, f"Not enough emeralds in your wallet. Have {account.wallet:,}.", account.bank
 
-            if not economy:
-                economy = Economy(guild_id=guild_id, user_id=user_id, balance=0, bank=0)
-                s.add(economy)
-                await s.flush()
-
-            if economy.balance < amount:
-                return False, f"Not enough coins in wallet. Have {economy.balance:,}.", 0
-
-            economy.balance -= amount
-            economy.bank += amount
+            account.wallet -= amount
+            account.bank += amount
+            account.balance = account.wallet
+            s.add(EconomyTransaction(
+                guild_id=guild_id,
+                user_id=user_id,
+                amount=-amount,
+                source="bank_deposit",
+                balance_after=account.wallet,
+                description="Deposit into bank",
+            ))
             await s.commit()
-            return True, f"Deposited **{amount:,} coins** into bank.", economy.bank
+            return True, f"Deposited **{amount:,} emeralds** into the bank.", account.bank
 
     async def bank_withdraw(self, guild_id: int, user_id: int, amount: int) -> tuple[bool, str, int]:
-        """Withdraw coins from bank."""
+        """Withdraw emeralds from the bank back into the wallet."""
         if amount <= 0:
             return False, "Amount must be positive.", 0
 
+        if self.economy is not None:
+            try:
+                wallet, bank = await self.economy.withdraw(guild_id, user_id, amount)
+            except ValueError as error:
+                return False, str(error), 0
+            return True, f"Withdrew **{amount:,} emeralds** from the bank.", bank
+
         async with self.db.session() as s:
-            economy = (await s.execute(
-                select(Economy).where(Economy.guild_id == guild_id, Economy.user_id == user_id)
-            )).scalar_one_or_none()
+            account = await self._locked_account(s, guild_id, user_id)
+            if account.bank < amount:
+                return False, f"Not enough emeralds in the bank. Have {account.bank:,}.", account.bank
 
-            if not economy or economy.bank < amount:
-                return False, f"Not enough coins in bank. Have {economy.bank if economy else 0:,}.", 0
-
-            economy.bank -= amount
-            economy.balance += amount
+            account.bank -= amount
+            account.wallet += amount
+            account.balance = account.wallet
+            s.add(EconomyTransaction(
+                guild_id=guild_id,
+                user_id=user_id,
+                amount=amount,
+                source="bank_withdraw",
+                balance_after=account.wallet,
+                description="Withdraw from bank",
+            ))
             await s.commit()
-            return True, f"Withdrew **{amount:,} coins** from bank.", economy.bank
+            return True, f"Withdrew **{amount:,} emeralds** from the bank.", account.bank
 
     async def bank_balance(self, guild_id: int, user_id: int) -> tuple[int, int]:
-        """Get wallet and bank balances."""
+        """Return ``(wallet, bank)`` for a member."""
+        if self.economy is not None:
+            return await self.economy.balance(guild_id, user_id)
+
         async with self.db.session() as s:
-            economy = (await s.execute(
+            account = (await s.execute(
                 select(Economy).where(Economy.guild_id == guild_id, Economy.user_id == user_id)
             )).scalar_one_or_none()
-            if not economy:
+            if not account:
                 return 0, 0
-            return economy.balance, economy.bank
+            wallet = account.wallet if account.wallet or not account.balance else account.balance
+            return wallet, account.bank
+
+    async def _locked_account(self, session, guild_id: int, user_id: int) -> Economy:
+        """Insert-if-missing then lock the member's economy row."""
+        await session.execute(
+            pg_insert(Economy)
+            .values(guild_id=guild_id, user_id=user_id, balance=0, wallet=0, bank=0)
+            .on_conflict_do_nothing(index_elements=["guild_id", "user_id"])
+        )
+        account = (await session.execute(
+            select(Economy)
+            .where(Economy.guild_id == guild_id, Economy.user_id == user_id)
+            .with_for_update()
+        )).scalar_one()
+        # Legacy rows created before the ledger migration carry their value in
+        # ``balance`` only; migrate the value lazily on first touch.
+        if not account.wallet and account.balance:
+            account.wallet = account.balance
+        return account
 
     # ==================== Player Transfers ====================
     async def transfer(self, guild_id: int, sender_id: int, recipient_id: int, amount: int) -> tuple[bool, str]:
-        """Transfer coins between players (wallet to wallet)."""
+        """Transfer emeralds between players (wallet to wallet)."""
         if sender_id == recipient_id:
             return False, "You cannot pay yourself."
         if amount <= 0:
             return False, "Amount must be positive."
 
+        if self.economy is not None:
+            try:
+                _, wallet = await self.economy.pay(
+                    guild_id,
+                    sender_id,
+                    recipient_id,
+                    amount,
+                    f"rpg-pay:{guild_id}:{sender_id}:{recipient_id}:{time.time_ns()}",
+                )
+            except ValueError as error:
+                return False, str(error)
+            return True, f"Transferred **{amount:,} emeralds** to <@{recipient_id}>. Wallet: **{wallet:,}**."
+
         async with self.db.session() as s:
-            sender = (await s.execute(
-                select(Economy).where(Economy.guild_id == guild_id, Economy.user_id == sender_id)
-            )).scalar_one_or_none()
+            for user_id in (sender_id, recipient_id):
+                await s.execute(
+                    pg_insert(Economy)
+                    .values(guild_id=guild_id, user_id=user_id, balance=0, wallet=0, bank=0)
+                    .on_conflict_do_nothing(index_elements=["guild_id", "user_id"])
+                )
+            result = await s.execute(
+                select(Economy)
+                .where(
+                    Economy.guild_id == guild_id,
+                    Economy.user_id.in_((sender_id, recipient_id)),
+                )
+                .order_by(Economy.user_id)
+                .with_for_update()
+            )
+            accounts = {row.user_id: row for row in result.scalars()}
+            sender = accounts[sender_id]
+            recipient = accounts[recipient_id]
+            if not sender.wallet and sender.balance:
+                sender.wallet = sender.balance
+            if not recipient.wallet and recipient.balance:
+                recipient.wallet = recipient.balance
+            if sender.wallet < amount:
+                return False, f"Not enough emeralds. Have {sender.wallet:,}."
 
-            if not sender or sender.balance < amount:
-                return False, f"Not enough coins. Have {sender.balance if sender else 0:,}."
-
-            recipient = (await s.execute(
-                select(Economy).where(Economy.guild_id == guild_id, Economy.user_id == recipient_id)
-            )).scalar_one_or_none()
-
-            if not recipient:
-                recipient = Economy(guild_id=guild_id, user_id=recipient_id, balance=0, bank=0)
-                s.add(recipient)
-                await s.flush()
-
-            sender.balance -= amount
-            recipient.balance += amount
+            sender.wallet -= amount
+            sender.balance = sender.wallet
+            recipient.wallet += amount
+            recipient.balance = recipient.wallet
+            s.add_all([
+                EconomyTransaction(
+                    guild_id=guild_id,
+                    user_id=sender_id,
+                    amount=-amount,
+                    source="rpg_pay",
+                    destination_user_id=recipient_id,
+                    balance_after=sender.wallet,
+                    description="Outgoing payment",
+                ),
+                EconomyTransaction(
+                    guild_id=guild_id,
+                    user_id=recipient_id,
+                    amount=amount,
+                    source="rpg_pay",
+                    destination_user_id=sender_id,
+                    balance_after=recipient.wallet,
+                    description="Incoming payment",
+                ),
+            ])
             await s.commit()
-            return True, f"Transferred **{amount:,} coins** to <@{recipient_id}>."
+            return True, f"Transferred **{amount:,} emeralds** to <@{recipient_id}>. Wallet: **{sender.wallet:,}**."
 
     # ==================== Mining ====================
     MINING_LOOT = [
@@ -597,16 +696,10 @@ class RPGService:
 
     # ==================== Shop ====================
     async def buy_item(self, guild_id: int, user_id: int, item_name: str, quantity: int = 1) -> tuple[bool, str]:
+        if quantity <= 0:
+            return False, "Quantity must be positive."
+
         async with self.db.session() as s:
-            economy = (await s.execute(
-                select(Economy).where(Economy.guild_id == guild_id, Economy.user_id == user_id)
-            )).scalar_one_or_none()
-
-            if not economy:
-                economy = Economy(guild_id=guild_id, user_id=user_id, balance=0, bank=0)
-                s.add(economy)
-                await s.flush()
-
             shop_item = (await s.execute(
                 select(RPGItem).where(
                     RPGItem.guild_id == guild_id,
@@ -618,25 +711,31 @@ class RPGService:
             if not shop_item:
                 return False, "Item not found in shop."
 
+            account = await self._locked_account(s, guild_id, user_id)
             total_cost = shop_item.price * quantity
-            if economy.balance < total_cost:
-                return False, f"Not enough coins. Need {total_cost:,}, have {economy.balance:,}."
+            if account.wallet < total_cost:
+                return False, f"Not enough emeralds. Need {total_cost:,}, have {account.wallet:,}."
 
-            economy.balance -= total_cost
-            await self.add_to_inventory(guild_id, user_id, item_name, quantity)
+            account.wallet -= total_cost
+            account.balance = account.wallet
+            s.add(EconomyTransaction(
+                guild_id=guild_id,
+                user_id=user_id,
+                amount=-total_cost,
+                source="rpg_shop",
+                balance_after=account.wallet,
+                description=f"Bought {quantity}x {item_name}",
+            ))
+            await self._grant_item(s, guild_id, user_id, shop_item, quantity)
             await s.commit()
 
-            return True, f"Purchased {quantity}x {item_name} for {total_cost:,} coins."
+            return True, f"Purchased {quantity}x {item_name} for {total_cost:,} emeralds."
 
     async def sell_item(self, guild_id: int, user_id: int, item_name: str, quantity: int = 1) -> tuple[bool, str]:
+        if quantity <= 0:
+            return False, "Quantity must be positive."
+
         async with self.db.session() as s:
-            economy = (await s.execute(
-                select(Economy).where(Economy.guild_id == guild_id, Economy.user_id == user_id)
-            )).scalar_one_or_none()
-
-            if not economy:
-                return False, "No economy account."
-
             inv_item = (await s.execute(
                 select(UserInventory, RPGItem)
                 .join(RPGItem, UserInventory.item_id == RPGItem.id)
@@ -650,25 +749,47 @@ class RPGService:
             if not inv_item or inv_item.UserInventory.quantity < quantity:
                 return False, f"You don't have {quantity}x {item_name}."
 
-            shop_item = (await s.execute(
-                select(RPGItem).where(
-                    RPGItem.guild_id == guild_id,
-                    RPGItem.name == item_name,
-                    RPGItem.kind.in_(["shop", "gear", "crate"])
-                )
-            )).scalar_one_or_none()
-
-            sell_price = (shop_item.price // 2) if shop_item else 10
+            item = inv_item.RPGItem
+            sell_price = max(1, item.price // 2)
             total_earned = sell_price * quantity
 
             inv_item.UserInventory.quantity -= quantity
             if inv_item.UserInventory.quantity == 0:
                 await s.delete(inv_item.UserInventory)
 
-            economy.balance += total_earned
+            account = await self._locked_account(s, guild_id, user_id)
+            account.wallet += total_earned
+            account.balance = account.wallet
+            s.add(EconomyTransaction(
+                guild_id=guild_id,
+                user_id=user_id,
+                amount=total_earned,
+                source="rpg_shop",
+                balance_after=account.wallet,
+                description=f"Sold {quantity}x {item_name}",
+            ))
             await s.commit()
 
-            return True, f"Sold {quantity}x {item_name} for {total_earned:,} coins."
+            return True, f"Sold {quantity}x {item_name} for {total_earned:,} emeralds."
+
+    async def _grant_item(self, session, guild_id: int, user_id: int, item: RPGItem, quantity: int):
+        """Add ``quantity`` of ``item`` to the member's inventory in ``session``."""
+        inventory = (await session.execute(
+            select(UserInventory).where(
+                UserInventory.guild_id == guild_id,
+                UserInventory.user_id == user_id,
+                UserInventory.item_id == item.id,
+            )
+        )).scalar_one_or_none()
+        if inventory:
+            inventory.quantity += quantity
+        else:
+            session.add(UserInventory(
+                guild_id=guild_id,
+                user_id=user_id,
+                item_id=item.id,
+                quantity=quantity,
+            ))
 
     # ==================== RPG XP & Leveling ====================
     async def add_rpg_xp(self, guild_id: int, user_id: int, amount: int):
@@ -911,15 +1032,37 @@ class RPGService:
                 coin_reward=50 if battle.state == "finished" else 0
             )
 
-    async def add_coins(self, guild_id: int, user_id: int, amount: int):
+    async def add_coins(self, guild_id: int, user_id: int, amount: int, *, source: str = "rpg_reward"):
+        """Credit emeralds through the ledger.
+
+        Every reward (quest, battle, daily) funnels through here so the
+        ``wallet`` column, the legacy ``balance`` mirror and the transaction
+        ledger always agree.
+        """
+        if amount == 0:
+            return
+        if self.economy is not None:
+            await self.economy.credit(
+                guild_id,
+                user_id,
+                amount,
+                source=source,
+                description="RPG reward",
+            )
+            return
+
         async with self.db.session() as s:
-            economy = (await s.execute(
-                select(Economy).where(Economy.guild_id == guild_id, Economy.user_id == user_id)
-            )).scalar_one_or_none()
-            if not economy:
-                economy = Economy(guild_id=guild_id, user_id=user_id, balance=0, bank=0)
-                s.add(economy)
-            economy.balance += amount
+            account = await self._locked_account(s, guild_id, user_id)
+            account.wallet += amount
+            account.balance = account.wallet
+            s.add(EconomyTransaction(
+                guild_id=guild_id,
+                user_id=user_id,
+                amount=amount,
+                source=source,
+                balance_after=account.wallet,
+                description="RPG reward",
+            ))
             await s.commit()
 
     # ==================== Quest System ====================
@@ -1042,7 +1185,11 @@ class RPGService:
                 select(Economy).where(Economy.guild_id == guild_id, Economy.user_id == user_id)
             )).scalar_one_or_none()
 
-            total_coins = (economy.balance + economy.bank) if economy else 0
+            if economy is None:
+                total_coins = 0
+            else:
+                wallet = economy.wallet if economy.wallet or not economy.balance else economy.balance
+                total_coins = wallet + economy.bank
 
             # Get already unlocked
             unlocked = set(p.achievement_id for p in (await s.execute(
@@ -1159,19 +1306,46 @@ class RPGService:
             )).scalars().all())
 
     # ==================== Daily Rewards / Work ====================
+    async def _allow(self, key: str, seconds: int) -> bool:
+        """Best-effort distributed cooldown; open when no limiter is wired."""
+        limiter = getattr(self, "limiter", None)
+        if limiter is None:
+            return True
+        return await limiter.allow(key, 1, seconds)
+
     async def daily_reward(self, guild_id: int, user_id: int) -> tuple[bool, str, int]:
-        allowed = await self.bot.limiter.allow(f"daily:{guild_id}:{user_id}", 1, 86400) if hasattr(self, 'bot') else True
-        if not allowed:
+        if self.economy is not None:
+            try:
+                reward, wallet = await self.economy.daily(
+                    guild_id,
+                    user_id,
+                    f"rpg-daily:{guild_id}:{user_id}:{datetime.now(UTC):%Y-%m-%d}",
+                )
+            except ValueError as error:
+                return False, str(error), 0
+            return True, f"Daily reward: **{reward:,} emeralds**!", wallet
+
+        if not await self._allow(f"rpg-daily:{guild_id}:{user_id}", 86_400):
             return False, "Daily already claimed.", 0
 
         reward = random.randint(500, 1000)
-        await self.add_coins(guild_id, user_id, reward)
+        await self.add_coins(guild_id, user_id, reward, source="rpg_daily")
         balance, bank = await self.bank_balance(guild_id, user_id)
-        return True, f"Daily reward: **{reward:,} coins**!", balance + bank
+        return True, f"Daily reward: **{reward:,} emeralds**!", balance + bank
 
     async def work(self, guild_id: int, user_id: int) -> tuple[bool, str, int]:
-        allowed = await self.bot.limiter.allow(f"work:{guild_id}:{user_id}", 1, 3600) if hasattr(self, 'bot') else True
-        if not allowed:
+        if self.economy is not None:
+            try:
+                action, reward, wallet = await self.economy.work(
+                    guild_id,
+                    user_id,
+                    f"rpg-work:{guild_id}:{user_id}:{time.time_ns()}",
+                )
+            except ValueError as error:
+                return False, str(error), 0
+            return True, f"You {action} and earned **{reward:,} emeralds**!", wallet
+
+        if not await self._allow(f"rpg-work:{guild_id}:{user_id}", 3_600):
             return False, "Too tired to work.", 0
 
         jobs = [
