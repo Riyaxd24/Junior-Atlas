@@ -4,12 +4,14 @@ from __future__ import annotations
 import discord
 from discord import app_commands
 from discord.ext import commands
+from sqlalchemy import select
 
 from bot.core.interactions import SafeView, safe_defer, safe_defer_context, safe_edit, safe_send
+from bot.models import RPGAchievement, RPGUserAchievement
 from bot.ui import error_embed, info_embed, success_embed
 
 
-class RPG(commands.Cog):
+class RPG(commands.GroupCog, group_name="rpg", group_description="Minecraft RPG commands"):
     def __init__(self, bot):
         self.bot = bot
 
@@ -39,7 +41,7 @@ class RPG(commands.Cog):
         embed.add_field(name="Strength Bonus", value="Your mining power increased your yield!", inline=True)
         await safe_send(interaction, embed=embed)
 
-    @commands.hybrid_command(name="mine", description="Go mining for resources")
+    @commands.command(name="rpg-mine", description="Go mining for RPG resources")
     @commands.guild_only()
     async def mine_prefix(self, ctx: commands.Context):
         if not await safe_defer_context(ctx, ephemeral=False):
@@ -114,7 +116,7 @@ class RPG(commands.Cog):
 
         await safe_send(interaction, embed=embed)
 
-    @commands.hybrid_command(name="hunt", description="Go hunting for mobs and loot")
+    @commands.command(name="rpg-hunt", description="Go hunting for mobs and loot")
     @commands.guild_only()
     async def hunt_prefix(self, ctx: commands.Context):
         if not await safe_defer_context(ctx, ephemeral=False):
@@ -175,7 +177,7 @@ class RPG(commands.Cog):
         )
         await safe_send(interaction, embed=embed)
 
-    @commands.hybrid_command(name="crate", description="Open a crate from your inventory")
+    @commands.command(name="rpg-crate", description="Open a crate from your inventory")
     @commands.guild_only()
     async def crate_prefix(self, ctx: commands.Context, *, crate: str):
         if not await safe_defer_context(ctx, ephemeral=False):
@@ -237,10 +239,10 @@ class RPG(commands.Cog):
         if other_items:
             embed.add_field(name="📋 Other", value="\n".join(other_items[:10]), inline=False)
 
-        embed.set_footer(text="Use /crate <name> to open crates • /equip <item> to equip gear")
+        embed.set_footer(text="Use /rpg crate <name> to open crates • /rpg equip <item> to equip gear")
         await safe_send(interaction, embed=embed, ephemeral=True)
 
-    @commands.hybrid_command(name="inventory", aliases=["inv"], description="View your inventory")
+    @commands.command(name="rpg-inventory", aliases=["rpg-inv"], description="View your inventory")
     @commands.guild_only()
     async def inventory_prefix(self, ctx: commands.Context, member: discord.Member | None = None):
         if not await safe_defer_context(ctx, ephemeral=False):
@@ -306,7 +308,7 @@ class RPG(commands.Cog):
         else:
             await safe_send(interaction, embed=error_embed("Cannot Equip", message), ephemeral=True)
 
-    @commands.hybrid_command(name="equip", description="Equip an item from your inventory")
+    @commands.command(name="rpg-equip", description="Equip an item from your inventory")
     @commands.guild_only()
     async def equip_prefix(self, ctx: commands.Context, *, item: str):
         if not await safe_defer_context(ctx, ephemeral=False):
@@ -348,7 +350,7 @@ class RPG(commands.Cog):
         else:
             await safe_send(interaction, embed=error_embed("Cannot Unequip", message), ephemeral=True)
 
-    @commands.hybrid_command(name="unequip", description="Unequip an item from a slot")
+    @commands.command(name="rpg-unequip", description="Unequip an item from a slot")
     @commands.guild_only()
     async def unequip_prefix(self, ctx: commands.Context, slot: str):
         if slot not in ("pickaxe", "sword", "armor", "charm"):
@@ -395,7 +397,7 @@ class RPG(commands.Cog):
 
         await safe_send(interaction, embed=embed, ephemeral=True)
 
-    @commands.hybrid_command(name="equipped", description="View your equipped items")
+    @commands.command(name="rpg-equipped", description="View your equipped items")
     @commands.guild_only()
     async def equipped_prefix(self, ctx: commands.Context, member: discord.Member | None = None):
         if not await safe_defer_context(ctx, ephemeral=False):
@@ -437,7 +439,7 @@ class RPG(commands.Cog):
         embed.add_field(name="💎 Total", value=f"**{wallet + bank:,}** coins", inline=True)
         await safe_send(interaction, embed=embed, ephemeral=True)
 
-    @commands.hybrid_command(name="bank", description="View your bank balance")
+    @commands.command(name="rpg-bank", description="View your bank balance")
     @commands.guild_only()
     async def bank_prefix(self, ctx: commands.Context, member: discord.Member | None = None):
         if not await safe_defer_context(ctx, ephemeral=False):
@@ -466,7 +468,7 @@ class RPG(commands.Cog):
         else:
             await safe_send(interaction, embed=error_embed("Deposit Failed", message), ephemeral=True)
 
-    @commands.hybrid_command(name="deposit", aliases=["dep"], description="Deposit coins into your bank")
+    @commands.command(name="rpg-deposit", aliases=["rpg-dep"], description="Deposit coins into your bank")
     @commands.guild_only()
     async def deposit_prefix(self, ctx: commands.Context, amount: int):
         if amount <= 0:
@@ -498,7 +500,7 @@ class RPG(commands.Cog):
         else:
             await safe_send(interaction, embed=error_embed("Withdrawal Failed", message), ephemeral=True)
 
-    @commands.hybrid_command(name="withdraw", aliases=["with"], description="Withdraw coins from your bank")
+    @commands.command(name="rpg-withdraw", aliases=["rpg-with"], description="Withdraw coins from your bank")
     @commands.guild_only()
     async def withdraw_prefix(self, ctx: commands.Context, amount: int):
         if amount <= 0:
@@ -536,7 +538,7 @@ class RPG(commands.Cog):
         else:
             await safe_send(interaction, embed=error_embed("Payment Failed", message), ephemeral=True)
 
-    @commands.hybrid_command(name="pay", description="Pay another player")
+    @commands.command(name="rpg-pay", description="Pay another player")
     @commands.guild_only()
     async def pay_prefix(self, ctx: commands.Context, member: discord.Member, amount: int):
         if member.id == ctx.author.id:
@@ -592,10 +594,10 @@ class RPG(commands.Cog):
                 inline=True
             )
 
-        embed.set_footer(text="Use /buy <item> [quantity] to purchase • /sell <item> [quantity] to sell")
+        embed.set_footer(text="Use /rpg buy <item> [quantity] to purchase • /rpg sell <item> [quantity] to sell")
         await safe_send(interaction, embed=embed, ephemeral=True)
 
-    @commands.hybrid_command(name="shop", description="View the server shop")
+    @commands.command(name="rpg-shop", description="View the server shop")
     @commands.guild_only()
     async def shop_prefix(self, ctx: commands.Context):
         if not await safe_defer_context(ctx, ephemeral=False):
@@ -626,7 +628,7 @@ class RPG(commands.Cog):
         else:
             await safe_send(interaction, embed=error_embed("Purchase Failed", message), ephemeral=True)
 
-    @commands.hybrid_command(name="buy", description="Buy an item from the shop")
+    @commands.command(name="rpg-buy", description="Buy an item from the shop")
     @commands.guild_only()
     async def buy_prefix(self, ctx: commands.Context, item: str, quantity: int = 1):
         if quantity < 1 or quantity > 64:
@@ -654,7 +656,7 @@ class RPG(commands.Cog):
         else:
             await safe_send(interaction, embed=error_embed("Sale Failed", message), ephemeral=True)
 
-    @commands.hybrid_command(name="sell", description="Sell an item to the shop")
+    @commands.command(name="rpg-sell", description="Sell an item to the shop")
     @commands.guild_only()
     async def sell_prefix(self, ctx: commands.Context, item: str, quantity: int = 1):
         if quantity < 1 or quantity > 64:
@@ -685,7 +687,7 @@ class RPG(commands.Cog):
         embed.add_field(name="💎 Total", value=f"**{wallet + bank:,}** coins", inline=True)
         await safe_send(interaction, embed=embed, ephemeral=True)
 
-    @commands.hybrid_command(name="balance", aliases=["bal", "money"], description="Check your coin balance")
+    @commands.command(name="rpg-balance", aliases=["rpg-bal", "rpg-money"], description="Check your coin balance")
     @commands.guild_only()
     async def balance_prefix(self, ctx: commands.Context, member: discord.Member | None = None):
         if not await safe_defer_context(ctx, ephemeral=False):
@@ -713,7 +715,7 @@ class RPG(commands.Cog):
         else:
             await safe_send(interaction, embed=error_embed("Daily Already Claimed", message), ephemeral=True)
 
-    @commands.hybrid_command(name="daily", description="Claim your daily coins")
+    @commands.command(name="rpg-daily", description="Claim your daily coins")
     @commands.guild_only()
     async def daily_prefix(self, ctx: commands.Context):
         if not await safe_defer_context(ctx, ephemeral=False):
@@ -741,7 +743,7 @@ class RPG(commands.Cog):
         else:
             await safe_send(interaction, embed=error_embed("Too Tired", message), ephemeral=True)
 
-    @commands.hybrid_command(name="work", description="Work for coins")
+    @commands.command(name="rpg-work", description="Work for coins")
     @commands.guild_only()
     async def work_prefix(self, ctx: commands.Context):
         if not await safe_defer_context(ctx, ephemeral=False):
@@ -771,7 +773,7 @@ class RPG(commands.Cog):
         embed.add_field(name="🍀 Luck", value=f"**{stats.luck}** (Rare drops)", inline=True)
         await safe_send(interaction, embed=embed, ephemeral=True)
 
-    @commands.hybrid_command(name="rpgstats", description="View your RPG stats")
+    @commands.command(name="rpg-stats", description="View your RPG stats")
     @commands.guild_only()
     async def rpgstats_prefix(self, ctx: commands.Context, member: discord.Member | None = None):
         if not await safe_defer_context(ctx, ephemeral=False):
@@ -816,7 +818,7 @@ class RPG(commands.Cog):
                     inline=True
                 )
 
-            embed.set_footer(text="Use /pet active <id> to set active pet • Hunt to catch more!")
+            embed.set_footer(text="Use /rpg pet active <id> to set active pet • /rpg hunt to catch more!")
             await safe_send(interaction, embed=embed, ephemeral=True)
 
         elif action == "active":
@@ -833,7 +835,7 @@ class RPG(commands.Cog):
             else:
                 await safe_send(interaction, embed=error_embed("Failed", message), ephemeral=True)
 
-    @commands.hybrid_command(name="pet", description="Manage your pet collection")
+    @commands.command(name="rpg-pet", description="Manage your pet collection")
     @commands.guild_only()
     async def pet_prefix(self, ctx: commands.Context, action: str = "list", pet_id: int | None = None):
         if not await safe_defer_context(ctx, ephemeral=False):
@@ -899,7 +901,7 @@ class RPG(commands.Cog):
         except discord.HTTPException:
             pass
 
-    @commands.hybrid_command(name="battle", description="Battle another player with your pets")
+    @commands.command(name="rpg-battle", description="Battle another player with your pets")
     @commands.guild_only()
     async def battle_prefix(self, ctx: commands.Context, opponent: discord.Member):
         if opponent.id == ctx.author.id:
@@ -955,7 +957,7 @@ class RPG(commands.Cog):
                     inline=False
                 )
 
-            embed.set_footer(text="Use /quest start <id> to begin a quest")
+            embed.set_footer(text="Use /rpg quest start <id> to begin a quest")
             await safe_send(interaction, embed=embed, ephemeral=True)
 
         elif action == "start":
@@ -986,7 +988,7 @@ class RPG(commands.Cog):
             else:
                 await safe_send(interaction, embed=error_embed("Failed", message), ephemeral=True)
 
-    @commands.hybrid_command(name="quest", description="View and manage quests")
+    @commands.command(name="rpg-quest", description="View and manage quests")
     @commands.guild_only()
     async def quest_prefix(self, ctx: commands.Context, action: str = "list", quest_id: int | None = None):
         if not await safe_defer_context(ctx, ephemeral=False):
@@ -1059,7 +1061,7 @@ class RPG(commands.Cog):
 
         await safe_send(interaction, embed=embed, ephemeral=True)
 
-    @commands.hybrid_command(name="rpgleaderboard", description="View RPG leaderboards")
+    @commands.command(name="rpg-leaderboard", description="View RPG leaderboards")
     @commands.guild_only()
     async def rpgleaderboard_prefix(self, ctx: commands.Context, category: str = "strength"):
         if not await safe_defer_context(ctx, ephemeral=False):
@@ -1095,12 +1097,12 @@ class RPG(commands.Cog):
                 select(RPGAchievement).where(RPGAchievement.guild_id == interaction.guild_id)
             )).scalars().all())
 
-            user_ach = set(p.achievement_id for p in (await s.execute(
+            user_ach = {p.achievement_id for p in (await s.execute(
                 select(RPGUserAchievement.achievement_id).where(
                     RPGUserAchievement.guild_id == interaction.guild_id,
                     RPGUserAchievement.user_id == target.id
                 )
-            )).scalars().all())
+            )).scalars().all()}
 
         embed = info_embed(f"🏆 {target.display_name}'s Achievements", f"**{len(user_ach)}/{len(all_ach)} unlocked**")
 
@@ -1118,7 +1120,7 @@ class RPG(commands.Cog):
 
         await safe_send(interaction, embed=embed, ephemeral=True)
 
-    @commands.hybrid_command(name="achievements", description="View your achievements")
+    @commands.command(name="rpg-achievements", description="View your achievements")
     @commands.guild_only()
     async def achievements_prefix(self, ctx: commands.Context, member: discord.Member | None = None):
         if not await safe_defer_context(ctx, ephemeral=False):
@@ -1131,12 +1133,12 @@ class RPG(commands.Cog):
                 select(RPGAchievement).where(RPGAchievement.guild_id == ctx.guild.id)
             )).scalars().all())
 
-            user_ach = set(p.achievement_id for p in (await s.execute(
+            user_ach = {p.achievement_id for p in (await s.execute(
                 select(RPGUserAchievement.achievement_id).where(
                     RPGUserAchievement.guild_id == ctx.guild.id,
                     RPGUserAchievement.user_id == target.id
                 )
-            )).scalars().all())
+            )).scalars().all()}
 
         embed = info_embed(f"🏆 {target.display_name}'s Achievements", f"**{len(user_ach)}/{len(all_ach)} unlocked**")
         for ach in all_ach[:15]:

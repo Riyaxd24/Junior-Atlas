@@ -32,6 +32,8 @@ async def test_critical_slash_and_prefix_command_surfaces_are_registered():
             await bot.load_extension(extension)
 
         slash = {command.name: command for command in bot.tree.get_commands()}
+        rpg_children = {command.name for command in slash["rpg"].commands}
+        assert {"mine", "hunt", "inventory", "achievements"} <= rpg_children
         expected_slash = {
             "greeting", "rules", "invites", "inviteleaderboard", "play",
             "uwuify", "rank", "leaderboard", "level", "custom", "config",
@@ -59,7 +61,8 @@ async def test_critical_slash_and_prefix_command_surfaces_are_registered():
             assert parameter_names <= {"member"}
 
         expected_prefix = {
-            "help", "uwuify", "invites", "inviteleaderboard", "fuck",
+            "help", "uwuify", "invites", "inviteleaderboard", "mine", "fuck",
+            "rpg-mine", "rpg-hunt", "rpg-inventory", "rpg-balance",
             "hug", "greet", "ping", "health", "welcome-channel",
             "goodbye-channel", "ticket", "play",
         }

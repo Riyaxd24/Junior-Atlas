@@ -150,7 +150,8 @@ Deliverables:
   mobs, weapons, pets, crates, shop, quests, rarities).
 - `bot/services/rpg.py`: hunt, battle (mob + PvP), zoo, pets, equip, inventory,
   crates, sell, shop/buy, quests, profile, leaderboard.
-- `bot/commands/rpg.py`: `/rpg` group + flat prefix aliases.
+- `bot/commands/rpg.py`: `/rpg` slash group + `rpg-*` prefix commands to avoid
+   collisions with existing economy and social commands.
 - `bot/commands/economy.py`: `/economy` group + flat prefix aliases.
 - Alembic `0031_minecraft_rpg`.
 - Unit tests for content, service, repository contracts, command registration.
