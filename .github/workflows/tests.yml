@@ -11,6 +11,20 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: junior_atlas_test
+          POSTGRES_USER: junior_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U junior_test -d junior_atlas_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -53,3 +67,5 @@ jobs:
         run: python -m compileall -q bot tests
       - name: Run complete test suite
         run: pytest -q
+        env:
+          MIGRATION_TEST_DATABASE_URL: postgresql+asyncpg://junior_test@localhost:5432/junior_atlas_test
