@@ -43,6 +43,29 @@ def _create_pre_0032_schema(connection, bank_definition: str) -> None:
     )
 
 
+def _create_partial_0032_state(connection) -> None:
+    connection.exec_driver_sql(
+        "CREATE TABLE rpg_pets ("
+        "id SERIAL PRIMARY KEY, guild_id BIGINT NOT NULL, user_id BIGINT NOT NULL, "
+        "mob_id INTEGER NOT NULL, name VARCHAR(100), level INTEGER NOT NULL, "
+        "xp INTEGER NOT NULL, rarity VARCHAR(20) NOT NULL, is_active BOOLEAN NOT NULL, "
+        "caught_at TIMESTAMPTZ NOT NULL DEFAULT now(), extra_metadata JSONB NOT NULL)"
+    )
+    connection.exec_driver_sql(
+        "CREATE INDEX ix_rpg_pets_guild_user ON rpg_pets (guild_id, user_id)"
+    )
+    connection.exec_driver_sql(
+        "CREATE INDEX ix_rpg_pets_guild_mob ON rpg_pets (guild_id, mob_id)"
+    )
+    connection.exec_driver_sql(
+        "CREATE TABLE rpg_mobs ("
+        "id SERIAL PRIMARY KEY, name VARCHAR(100) NOT NULL UNIQUE, emoji VARCHAR(10) NOT NULL, "
+        "rarity VARCHAR(20) NOT NULL, base_hp INTEGER NOT NULL, base_attack INTEGER NOT NULL, "
+        "base_defense INTEGER NOT NULL, xp_reward INTEGER NOT NULL, loot_table JSONB NOT NULL, "
+        "description TEXT NOT NULL, biome VARCHAR(50) NOT NULL)"
+    )
+
+
 def _run_upgrade(connection) -> None:
     context = MigrationContext.configure(connection)
     with Operations.context(context):
@@ -89,9 +112,9 @@ async def test_upgrade_preserves_existing_data_and_reconciles_schema(bank_defini
                 elif bank_definition == "widened":
                     await connection.exec_driver_sql(
                         "INSERT INTO economy (guild_id, user_id, balance, wallet, bank) "
-                        "VALUES (1, 2, 100, 75, 1200)"
+                        "VALUES (1, 2, 100, 75, 3000000000)"
                     )
-                    expected_banks = [1200]
+                    expected_banks = [3000000000]
                 else:
                     await connection.exec_driver_sql(
                         "INSERT INTO economy (guild_id, user_id, balance, wallet) "
@@ -145,7 +168,7 @@ async def test_upgrade_preserves_existing_data_and_reconciles_schema(bank_defini
                     column for column in columns["economy"]
                     if column["name"] == "bank"
                 )
-                assert isinstance(bank_info["type"], sa.Integer)
+                assert isinstance(bank_info["type"], sa.BigInteger)
                 assert bank_info["nullable"] is False
                 assert bank_info["default"] is None
 
@@ -228,6 +251,47 @@ async def test_upgrade_preserves_existing_data_and_reconciles_schema(bank_defini
                     )
                 ).scalars().all()
                 assert bank_after_downgrade == expected_banks
+    finally:
+        async with engine.begin() as connection:
+            await connection.exec_driver_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_upgrade_retries_when_earlier_0032_objects_already_exist():
+    database_url = os.getenv("MIGRATION_TEST_DATABASE_URL")
+    if not database_url:
+        pytest.skip("MIGRATION_TEST_DATABASE_URL is not configured")
+
+    schema = f"test_migration_0032_retry_{uuid4().hex}"
+    engine = create_async_engine(database_url)
+    try:
+        async with engine.connect() as connection:
+            async with connection.begin():
+                await connection.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
+                await connection.exec_driver_sql(f'SET search_path TO "{schema}"')
+
+            async with connection.begin():
+                await connection.run_sync(_create_pre_0032_schema, "correct")
+                await connection.run_sync(_create_partial_0032_state)
+                await connection.exec_driver_sql(
+                    "INSERT INTO economy (guild_id, user_id, balance, wallet, bank) "
+                    "VALUES (1, 2, 100, 75, 900)"
+                )
+
+                await connection.run_sync(_run_upgrade)
+                await connection.run_sync(_run_upgrade)
+
+                assert (
+                    await connection.exec_driver_sql(
+                        "SELECT bank FROM economy WHERE guild_id = 1 AND user_id = 2"
+                    )
+                ).scalar_one() == 900
+                assert (
+                    await connection.exec_driver_sql(
+                        "SELECT count(*) FROM rpg_pets"
+                    )
+                ).scalar_one() == 0
     finally:
         async with engine.begin() as connection:
             await connection.exec_driver_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
