@@ -4,6 +4,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from bot.core.interactions import safe_defer, safe_send
 from bot.services.ticket_v2 import TicketControlView, TicketPanelView, TicketService
 from bot.ui import success_embed
 
@@ -13,11 +14,12 @@ class Tickets(commands.Cog):
     @app_commands.command(name='ticket',description='Create a private support ticket')
     @app_commands.guild_only()
     async def ticket(self,i):
-        await i.response.defer(ephemeral=True)
+        if not await safe_defer(i, ephemeral=True):
+            return
         ch=await self.bot.tickets.create(i.guild,None,i.user)
         await self.bot.extreme.ticket_create(i.guild_id,ch.id,i.user.id)
         await ch.send(f'🎫 Welcome {i.user.mention}. Staff can help you here.')
-        await i.followup.send(embed=success_embed('Ticket created', f'Your private support channel is {ch.mention}.'),ephemeral=True)
+        await safe_send(i, embed=success_embed('Ticket created', f'Your private support channel is {ch.mention}.'), ephemeral=True)
 
     @app_commands.command(name='ticket-panel',description='Post a persistent ticket panel')
     @app_commands.guild_only()
@@ -31,7 +33,8 @@ class Tickets(commands.Cog):
         title: str = "Support Tickets",
         description: str = "Click below to open a private support ticket.",
     ):
-        await i.response.defer(ephemeral=True)
+        if not await safe_defer(i, ephemeral=True):
+            return
         service = TicketService(self.bot.db)
         _, _message = await service.create_panel(
             i.guild,
@@ -41,7 +44,8 @@ class Tickets(commands.Cog):
             title,
             description,
         )
-        await i.followup.send(
+        await safe_send(
+            i,
             f"Ticket panel posted in {channel.mention}.",
             ephemeral=True,
         )

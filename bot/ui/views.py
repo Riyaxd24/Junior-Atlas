@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import discord
 
+from bot.core.interactions import SafeView, safe_defer, safe_edit, safe_send
 
-class EmbedPaginator(discord.ui.View):
+
+class EmbedPaginator(SafeView):
     def __init__(
         self,
         pages: list[discord.Embed],
@@ -28,7 +30,8 @@ class EmbedPaginator(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.author_id:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 "This paginator is not for you.",
                 ephemeral=True,
             )
@@ -37,7 +40,7 @@ class EmbedPaginator(discord.ui.View):
 
     async def _show_page(self, interaction: discord.Interaction) -> None:
         self._update_buttons()
-        await interaction.response.edit_message(embed=self.pages[self.current], view=self)
+        await safe_edit(interaction, embed=self.pages[self.current], view=self)
 
     @discord.ui.button(label="≪", style=discord.ButtonStyle.secondary)
     async def first_page(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
@@ -64,7 +67,7 @@ class EmbedPaginator(discord.ui.View):
         await self._show_page(interaction)
 
 
-class ConfirmationView(discord.ui.View):
+class ConfirmationView(SafeView):
     def __init__(self, author_id: int, *, timeout: float = 30.0) -> None:
         super().__init__(timeout=timeout)
         self.author_id = author_id
@@ -72,7 +75,8 @@ class ConfirmationView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.author_id:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 "This confirmation is not for you.",
                 ephemeral=True,
             )
@@ -83,10 +87,10 @@ class ConfirmationView(discord.ui.View):
     async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         self.confirmed = True
         self.stop()
-        await interaction.response.defer()
+        await safe_defer(interaction, ephemeral=False, thinking=False)
 
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
     async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         self.confirmed = False
         self.stop()
-        await interaction.response.defer()
+        await safe_defer(interaction, ephemeral=False, thinking=False)

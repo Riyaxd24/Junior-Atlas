@@ -2,6 +2,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from bot.core.interactions import safe_defer, safe_send
 from bot.ui import error_embed, info_embed, success_embed
 
 
@@ -20,34 +21,42 @@ class Custom(commands.Cog):
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_guild=True)
     async def set(self, i, name: str, response: str):
+        if not await safe_defer(i, ephemeral=False):
+            return
         clean = name.lower().strip().replace(' ', '-')[:64]
         prefix = await self._prefix(i.guild_id)
         if not clean or clean.startswith(('/', prefix)):
-            return await i.response.send_message(embed=error_embed('Invalid command name', 'Use a simple name such as `rules` or `socials`.'), ephemeral=True)
+            return await safe_send(i, embed=error_embed('Invalid command name', 'Use a simple name such as `rules` or `socials`.'), ephemeral=True)
         await self.bot.custom_commands.set(i.guild_id, clean, response[:1900])
-        await i.response.send_message(embed=success_embed('Custom command saved', f'Use `{prefix}{clean}` to run it.'))
+        await safe_send(i, embed=success_embed('Custom command saved', f'Use `{prefix}{clean}` to run it.'))
 
     @group.command(name='use', description='Run a saved custom command')
     @app_commands.guild_only()
     async def use(self, i, name: str):
+        if not await safe_defer(i, ephemeral=False):
+            return
         clean = name.lower().strip().replace(' ', '-')[:64]
         response = await self.bot.custom_commands.get(i.guild_id, clean)
         if not response:
-            return await i.response.send_message(embed=error_embed('Command not found', f'No custom command named `{clean}` exists.'), ephemeral=True)
-        await i.response.send_message(response[:1900], allowed_mentions=discord.AllowedMentions.none())
+            return await safe_send(i, embed=error_embed('Command not found', f'No custom command named `{clean}` exists.'), ephemeral=True)
+        await safe_send(i, response[:1900], allowed_mentions=discord.AllowedMentions.none())
 
     @group.command(name='remove', description='Delete a custom prefix command')
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_guild=True)
     async def remove(self, i, name: str):
+        if not await safe_defer(i, ephemeral=False):
+            return
         clean = name.lower().strip().replace(' ', '-')[:64]
         prefix = await self._prefix(i.guild_id)
         await self.bot.custom_commands.remove(i.guild_id, clean)
-        await i.response.send_message(embed=success_embed('Custom command removed', f'`{prefix}{clean}` has been removed.'))
+        await safe_send(i, embed=success_embed('Custom command removed', f'`{prefix}{clean}` has been removed.'))
 
     @group.command(name='list', description='List saved custom commands')
     @app_commands.guild_only()
     async def list_commands(self, i):
+        if not await safe_defer(i, ephemeral=True):
+            return
         # Keep this read-only command intentionally lightweight; the service owns persistence.
         from sqlalchemy import select
 
@@ -62,7 +71,7 @@ class Custom(commands.Cog):
             embed.set_footer(text=f'{len(names)} command(s) configured')
         else:
             embed.description = 'No custom commands have been created yet.'
-        await i.response.send_message(embed=embed, ephemeral=True)
+        await safe_send(i, embed=embed, ephemeral=True)
 
 
 async def setup(bot):

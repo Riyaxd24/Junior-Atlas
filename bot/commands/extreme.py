@@ -7,6 +7,7 @@ from datetime import timedelta
 import discord
 from discord.ext import commands
 
+from bot.core.interactions import safe_defer_context
 from bot.services.extreme import FEATURES, IMPLEMENTED_FEATURES
 
 
@@ -21,6 +22,8 @@ class Extreme(commands.Cog):
     @commands.hybrid_group(name='v16', invoke_without_command=True, description='Configure Junior Atlas V16 capabilities')
     @commands.guild_only()
     async def v16(self, ctx: commands.Context):
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         state = await self.bot.extreme.get(ctx.guild.id)
         enabled = sum(bool(state.get(name, False)) for name in IMPLEMENTED_FEATURES)
         await ctx.send(
@@ -31,6 +34,8 @@ class Extreme(commands.Cog):
 
     @v16.command(name='help', description='Show V16 capability domains')
     async def help_cmd(self, ctx):
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         state = await self.bot.extreme.get(ctx.guild.id)
         lines = []
         for category, names in FEATURES.items():
@@ -43,6 +48,8 @@ class Extreme(commands.Cog):
 
     @v16.command(name='status', description='Show V16 capability status')
     async def status(self, ctx):
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         state=await self.bot.extreme.get(ctx.guild.id)
         active = [key for key in IMPLEMENTED_FEATURES if state.get(key, False)]
         await ctx.send(
@@ -54,6 +61,8 @@ class Extreme(commands.Cog):
     @v16.command(name='set', description='Enable or disable a capability')
     @commands.has_guild_permissions(manage_guild=True)
     async def set_feature(self, ctx, feature: str, enabled: bool):
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         try: await self.bot.extreme.set(ctx.guild.id,feature,enabled)
         except ValueError as exc: return await ctx.send(f'❌ {exc}')
         await ctx.send(f'✅ `{feature}` is now **{"enabled" if enabled else "disabled"}**.')
@@ -61,6 +70,8 @@ class Extreme(commands.Cog):
     @v16.command(name='validate', description='Validate persistent V16 configuration')
     @commands.has_guild_permissions(manage_guild=True)
     async def validate(self, ctx):
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         errors=await self.bot.extreme.validate(ctx.guild.id)
         await ctx.send('✅ Configuration is valid.' if not errors else '❌\n'+'\n'.join(errors))
 
@@ -70,6 +81,8 @@ class Extreme(commands.Cog):
         name = name.strip()
         if not name or len(name) > 64 or name.startswith("__") or any(ch not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_- ' for ch in name):
             return await ctx.send('❌ Snapshot names must be 1–64 characters using letters, numbers, spaces, `_` or `-`; names starting with `__` are reserved for internal recovery data.')
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         data=await self.bot.extreme.snapshot(ctx.guild.id)
         await self.bot.extreme.snapshot_save(ctx.guild.id,ctx.author.id,name,data)
         raw=json.dumps(data,indent=2).encode()
@@ -78,6 +91,8 @@ class Extreme(commands.Cog):
     @v16.command(name='restore', description='Restore a named feature configuration snapshot')
     @commands.has_guild_permissions(administrator=True)
     async def restore(self, ctx, name: str = 'default'):
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         row=await self.bot.extreme.snapshot_get(ctx.guild.id,name)
         if not row: return await ctx.send(f'❌ Snapshot `{name}` does not exist.')
         features = row.payload.get('features', {})
@@ -97,6 +112,8 @@ class Extreme(commands.Cog):
     )
     @commands.has_guild_permissions(administrator=True)
     async def security_backup(self, ctx):
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         await self.bot.snapshot_security_state(ctx.guild, ctx.author.id)
         await ctx.send(
             '✅ Security recovery baseline refreshed from the current server state. '
@@ -106,6 +123,8 @@ class Extreme(commands.Cog):
     @v16.command(name='security-log', description='Show the recent security timeline')
     @commands.has_guild_permissions(manage_guild=True)
     async def security_log(self, ctx, limit: int = 15):
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         rows=await self.bot.extreme.security_events(ctx.guild.id,max(1,min(limit,25)))
         if not rows: return await ctx.send('No security events recorded.')
         lines=[f'`#{r.id}` **{r.event_type}** actor={r.actor_id or "system"} target={r.target_id or "-"}' for r in rows]
@@ -114,6 +133,8 @@ class Extreme(commands.Cog):
     @v16.command(name='unlockdown', description='Restore saved channel permissions after lockdown')
     @commands.has_guild_permissions(administrator=True)
     async def unlockdown(self, ctx):
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         snapshot = await self.bot.extreme.snapshot_get(ctx.guild.id, '__lockdown__')
         if not snapshot:
             return await ctx.send('No saved lockdown recovery snapshot exists.')
@@ -132,6 +153,8 @@ class Extreme(commands.Cog):
     @v16.command(name='unquarantine', description='Restore a quarantined member\'s saved roles')
     @commands.has_guild_permissions(administrator=True)
     async def unquarantine(self, ctx, member: discord.Member):
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         snapshot_name = f'__quarantine__:{member.id}'
         if not await self.bot.extreme.snapshot_get(ctx.guild.id, snapshot_name):
             return await ctx.send('No saved quarantine recovery data exists for that member.')
@@ -150,6 +173,8 @@ class Extreme(commands.Cog):
         kind=kind.lower()
         if kind not in {'regex','domain_blacklist','domain_whitelist'}: return await ctx.send('❌ kind must be `regex`, `domain_blacklist`, or `domain_whitelist`.')
         if action not in {'delete','warn','log'}: return await ctx.send('❌ action must be `delete`, `warn`, or `log`.')
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         try:
             await self.bot.extreme.upsert_automod_rule(ctx.guild.id, name, kind, pattern, action)
         except ValueError as exc:
@@ -161,6 +186,8 @@ class Extreme(commands.Cog):
 
     @v16.command(name='profile', description='Set a persistent member profile bio')
     async def profile(self, ctx, *, bio: str=''):
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         if not await self.bot.extreme.enabled(ctx.guild.id,'member_profiles'): return await ctx.send('❌ Member profiles are disabled.')
         if len(bio)>500: return await ctx.send('❌ Bio must be 500 characters or fewer.')
         row=await self.bot.extreme.set_profile(ctx.guild.id,ctx.author.id,bio=bio)
@@ -168,11 +195,15 @@ class Extreme(commands.Cog):
 
     @v16.command(name='reputation', description='Show a member reputation score')
     async def reputation(self, ctx, member: discord.Member | None = None):
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         member=member or ctx.author; row=await self.bot.extreme.reputation(ctx.guild.id,member.id)
         await ctx.send(f'⭐ {member.mention} reputation: **{row.score if row else 0}**')
 
     @v16.command(name='rep', description='Give one reputation point to a member')
     async def rep(self, ctx, member: discord.Member):
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         if not await self.bot.extreme.enabled(ctx.guild.id, 'server_reputation'):
             return await ctx.send('❌ Server reputation is disabled. Enable the feature first.')
         if member.id == ctx.author.id:
@@ -191,6 +222,8 @@ class Extreme(commands.Cog):
 
     @v16.command(name='playlist-save', description='Save a text-based playlist for later music integration')
     async def playlist_save(self, ctx, name: str, tracks: str):
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         if not await self.bot.extreme.enabled(ctx.guild.id, 'personal_playlists'):
             return await ctx.send('❌ Personal playlists are disabled. Enable the feature first.')
         vals = [x.strip() for x in tracks.split('|') if x.strip()]
@@ -201,6 +234,8 @@ class Extreme(commands.Cog):
 
     @v16.command(name='playlist-list', description='List your saved playlists')
     async def playlist_list(self, ctx):
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         if not await self.bot.extreme.enabled(ctx.guild.id, 'personal_playlists'):
             return await ctx.send('❌ Personal playlists are disabled. Enable the feature first.')
         rows = await self.bot.extreme.playlists(ctx.guild.id, ctx.author.id)
@@ -213,6 +248,8 @@ class Extreme(commands.Cog):
     async def temp_timeout(self, ctx, member: discord.Member, minutes: int, *, reason: str = 'Temporary timeout'):
         if not 1 <= minutes <= 10080:
             return await ctx.send('❌ Duration must be 1–10080 minutes.')
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         if not await self.bot.extreme.enabled(ctx.guild.id, 'temporary_timeouts'):
             return await ctx.send('❌ Temporary timeouts are disabled. Enable the feature first.')
         if member >= ctx.guild.me:
@@ -228,6 +265,8 @@ class Extreme(commands.Cog):
     async def temp_ban(self, ctx, member: discord.Member, minutes: int, *, reason: str = 'Temporary ban'):
         if not 1 <= minutes <= 43200:
             return await ctx.send('❌ Duration must be 1–43200 minutes.')
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         if not await self.bot.extreme.enabled(ctx.guild.id, 'temporary_bans'):
             return await ctx.send('❌ Temporary bans are disabled. Enable the feature first.')
         if not await self.bot.extreme.enabled(ctx.guild.id, 'scheduled_punishments'):
@@ -285,6 +324,8 @@ class Extreme(commands.Cog):
     @v16.command(name='ticket-note', description='Add a staff note to the current V16 ticket')
     @commands.has_guild_permissions(manage_channels=True)
     async def ticket_note(self, ctx, *, note: str):
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         row=await self.bot.extreme.ticket_get(ctx.channel.id)
         if not row: return await ctx.send('❌ This is not a V16 ticket.')
         await self.bot.extreme.ticket_update(ctx.channel.id,notes=(row.notes+'\n'+note).strip())
@@ -293,6 +334,8 @@ class Extreme(commands.Cog):
     @v16.command(name='ticket-claim', description='Claim the current V16 ticket')
     @commands.has_guild_permissions(manage_channels=True)
     async def ticket_claim(self, ctx):
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         row=await self.bot.extreme.ticket_get(ctx.channel.id)
         if not row: return await ctx.send('❌ This is not a V16 ticket.')
         await self.bot.extreme.ticket_update(ctx.channel.id,claimer_id=ctx.author.id)
@@ -302,6 +345,8 @@ class Extreme(commands.Cog):
     @commands.has_guild_permissions(manage_channels=True)
     async def ticket_priority(self, ctx, priority: int):
         if not 0<=priority<=5:return await ctx.send('❌ Priority must be 0–5.')
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         row=await self.bot.extreme.ticket_get(ctx.channel.id)
         if not row:return await ctx.send('❌ This is not a V16 ticket.')
         await self.bot.extreme.ticket_update(ctx.channel.id,priority=priority)

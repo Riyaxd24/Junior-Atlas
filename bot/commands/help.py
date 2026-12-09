@@ -9,6 +9,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from bot.core.interactions import safe_edit, safe_modal, safe_send
+
 PAGE_SIZE = 10
 HOME_TITLE = "Junior Atlas · Command Help"
 
@@ -275,7 +277,7 @@ class HelpPager(discord.ui.View):
 
     async def _refresh(self, interaction: discord.Interaction) -> None:
         self._sync_buttons()
-        await interaction.response.edit_message(embed=self.make_embed(), view=self)
+        await safe_edit(interaction, embed=self.make_embed(), view=self)
 
     # ---------------------------------------------------------------- controls
     @discord.ui.select(
@@ -320,7 +322,7 @@ class HelpPager(discord.ui.View):
 
     @discord.ui.button(label="Search", style=discord.ButtonStyle.success, emoji="🔎", custom_id="help:search")
     async def search(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await interaction.response.send_modal(HelpSearchModal(self))
+        await safe_modal(interaction, HelpSearchModal(self))
 
     @discord.ui.select(
         placeholder="Show command details",
@@ -334,7 +336,7 @@ class HelpPager(discord.ui.View):
         chunk = self.entries[start:start + PAGE_SIZE]
         visible = {syntax: (category, description) for category, syntax, description in chunk}
         if not visible:
-            await interaction.response.send_message("No command is available on this page.", ephemeral=True)
+            await safe_send(interaction, "No command is available on this page.", ephemeral=True)
             return
         # The menu always lists the current page so values stay valid.
         select.options = [
@@ -378,7 +380,7 @@ class HelpPager(discord.ui.View):
                 value=_clean(str(cooldown), 240),
                 inline=False,
             )
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        await safe_send(interaction, embed=embed, ephemeral=True)
 
     async def on_timeout(self) -> None:
         for child in self.children:
@@ -444,7 +446,7 @@ class Help(commands.Cog):
         else:
             title = HOME_TITLE
         view = self._view(entries, title)
-        await interaction.response.send_message(embed=view.make_embed(), view=view, ephemeral=True)
+        await safe_send(interaction, embed=view.make_embed(), view=view, ephemeral=True)
         try:
             view.message = await interaction.original_response()
         except discord.HTTPException:

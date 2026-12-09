@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import discord
 
+from bot.core.interactions import SafeView, safe_defer, safe_send
 from bot.repositories.tickets import TicketRepository
 
 
@@ -124,7 +125,7 @@ class TicketService:
         return await self.repository.record_transcript(ticket.id, messages)
 
 
-class TicketPanelView(discord.ui.View):
+class TicketPanelView(SafeView):
     def __init__(self):
         super().__init__(timeout=None)
         self.panel_id = None
@@ -136,12 +137,14 @@ class TicketPanelView(discord.ui.View):
     )
     async def open_ticket(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.guild is None:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 "This button only works in a server.",
                 ephemeral=True,
             )
             return
-        await interaction.response.defer(ephemeral=True)
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         service = TicketService(interaction.client.db)
         channel = await service.open_ticket(
             interaction.guild,
@@ -149,18 +152,20 @@ class TicketPanelView(discord.ui.View):
             panel_id=self.panel_id,
         )
         if channel is None:
-            await interaction.followup.send(
+            await safe_send(
+                interaction,
                 "A ticket could not be opened.",
                 ephemeral=True,
             )
             return
-        await interaction.followup.send(
+        await safe_send(
+            interaction,
             f"Ticket opened: {channel.mention}",
             ephemeral=True,
         )
 
 
-class TicketControlView(discord.ui.View):
+class TicketControlView(SafeView):
     def __init__(self):
         super().__init__(timeout=None)
 
@@ -172,15 +177,19 @@ class TicketControlView(discord.ui.View):
     async def claim(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.guild is None:
             return
+        if not await safe_defer(interaction, ephemeral=False):
+            return
         service = TicketService(interaction.client.db)
         ticket = await service.claim(interaction.channel_id, interaction.user.id)
         if ticket is None:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 "This ticket cannot be claimed.",
                 ephemeral=True,
             )
             return
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             f"Ticket claimed by {interaction.user.mention}.",
         )
 
@@ -192,6 +201,8 @@ class TicketControlView(discord.ui.View):
     async def close(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.guild is None:
             return
+        if not await safe_defer(interaction, ephemeral=False):
+            return
         service = TicketService(interaction.client.db)
         ticket = await service.close(
             interaction.channel_id,
@@ -199,11 +210,13 @@ class TicketControlView(discord.ui.View):
             "Closed by staff or creator",
         )
         if ticket is None:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 "This ticket cannot be closed.",
                 ephemeral=True,
             )
             return
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             "Ticket closed. Reopen from the ticket panel or channel controls.",
         )

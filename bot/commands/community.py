@@ -2,6 +2,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from bot.core.interactions import safe_defer, safe_send
 from bot.ui import error_embed, info_embed, success_embed
 
 
@@ -15,6 +16,8 @@ class Community(commands.Cog):
     @app_commands.command(name='rank', description='Show your XP rank in this server')
     @app_commands.guild_only()
     async def rank(self, i, member: discord.Member | None = None):
+        if not await safe_defer(i, ephemeral=False):
+            return
         m = member or i.user
         row = await self.bot.levels.get(i.guild_id, m.id)
         rank = await self.bot.levels.rank(i.guild_id, m.id) if row else None
@@ -27,22 +30,24 @@ class Community(commands.Cog):
         embed.add_field(name='Level', value=f'**{level}**', inline=True)
         embed.add_field(name='Total XP', value=f'**{total:,}**', inline=True)
         embed.add_field(name='Progress', value=f'**{xp:,} / {needed:,}**', inline=False)
-        await i.response.send_message(embed=embed)
+        await safe_send(i, embed=embed)
 
     @app_commands.command(name='leaderboard', description='Show the server XP leaderboard')
     @app_commands.guild_only()
     @app_commands.describe(limit='Number of members to show')
     async def leaderboard(self, i, limit: app_commands.Range[int, 1, 25] = 10):
+        if not await safe_defer(i, ephemeral=False):
+            return
         rows = await self.bot.levels.leaderboard(i.guild_id, limit)
         if not rows:
-            return await i.response.send_message(embed=info_embed('Leaderboard', 'No XP has been earned yet.'))
+            return await safe_send(i, embed=info_embed('Leaderboard', 'No XP has been earned yet.'))
         lines = []
         for position, row in enumerate(rows, 1):
             member = i.guild.get_member(row.user_id)
             name = member.display_name if member else f'User {row.user_id}'
             lines.append(f'**#{position}** {name} — Level **{row.level}** • **{row.total_xp:,} XP**')
         embed = info_embed(f'{i.guild.name} • XP Leaderboard', '\n'.join(lines))
-        await i.response.send_message(embed=embed)
+        await safe_send(i, embed=embed)
 
     @app_commands.choices(mode=[
         app_commands.Choice(name='Letters / characters', value='per_character'),
@@ -72,6 +77,8 @@ class Community(commands.Cog):
                              mode: str | None = None,
                              xp_per_letter: app_commands.Range[int, 1, 100] | None = None,
                              max_letter_xp: app_commands.Range[int, 1, 10000] | None = None):
+        if not await safe_defer(i, ephemeral=True):
+            return
         values = {}
         if enabled is not None: values['enabled'] = enabled
         if announce is not None: values['announce'] = announce
@@ -98,68 +105,83 @@ class Community(commands.Cog):
         embed.add_field(name='Stack rewards', value=str(cfg['stack_awards']), inline=True)
         target = cfg['announcement_channel_id']
         embed.add_field(name='Level-up Channel', value=f'<#{target}>' if target else 'Message channel', inline=True)
-        await i.response.send_message(embed=embed, ephemeral=True)
+        await safe_send(i, embed=embed, ephemeral=True)
 
     @app_commands.command(name='level-channel', description='Allow leveling XP in a specific channel')
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
     async def level_channel(self, i, channel: discord.TextChannel):
+        if not await safe_defer(i, ephemeral=True):
+            return
         cfg = await self.bot.levels.settings(i.guild_id)
         channels = set(cfg['xp_channels'])
         channels.add(channel.id)
         await self.bot.levels.update_settings(i.guild_id, xp_channels=list(channels))
-        await i.response.send_message(embed=success_embed('Leveling channel added', f'{channel.mention} is now an XP channel. If any XP channels are configured, XP is earned only there.'), ephemeral=True)
+        await safe_send(i, embed=success_embed('Leveling channel added', f'{channel.mention} is now an XP channel. If any XP channels are configured, XP is earned only there.'), ephemeral=True)
 
     @app_commands.command(name='level-channel-remove', description='Remove a channel from the leveling XP whitelist')
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
     async def level_channel_remove(self, i, channel: discord.TextChannel):
+        if not await safe_defer(i, ephemeral=True):
+            return
         cfg = await self.bot.levels.settings(i.guild_id)
         channels = [x for x in cfg['xp_channels'] if x != channel.id]
         await self.bot.levels.update_settings(i.guild_id, xp_channels=channels)
-        await i.response.send_message(embed=success_embed('Leveling channel removed', f'{channel.mention} is no longer a dedicated XP channel.'), ephemeral=True)
+        await safe_send(i, embed=success_embed('Leveling channel removed', f'{channel.mention} is no longer a dedicated XP channel.'), ephemeral=True)
 
     @app_commands.command(name='level-channels', description='Show the dedicated leveling XP channels')
     @app_commands.guild_only()
     async def level_channels(self, i):
+        if not await safe_defer(i, ephemeral=True):
+            return
         cfg = await self.bot.levels.settings(i.guild_id)
         value = ', '.join(f'<#{x}>' for x in cfg['xp_channels']) if cfg['xp_channels'] else 'All channels except excluded channels.'
-        await i.response.send_message(embed=info_embed('Leveling XP Channels', value), ephemeral=True)
+        await safe_send(i, embed=info_embed('Leveling XP Channels', value), ephemeral=True)
 
     @app_commands.command(name='xp-add', description='Add XP to a member')
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.describe(member='Member receiving XP', amount='Amount of XP to add')
     async def xp_add(self, i, member: discord.Member, amount: app_commands.Range[int, 1, 1000000]):
+        if not await safe_defer(i, ephemeral=True):
+            return
         _, new_level, _, total = await self.bot.levels.modify_xp(i.guild_id, member.id, amount)
-        await i.response.send_message(embed=success_embed('XP added', f'{member.mention} received **{amount:,} XP**.\nLevel: **{new_level}** • Total XP: **{total:,}**'), ephemeral=True)
+        await safe_send(i, embed=success_embed('XP added', f'{member.mention} received **{amount:,} XP**.\nLevel: **{new_level}** • Total XP: **{total:,}**'), ephemeral=True)
 
     @app_commands.command(name='xp-remove', description='Remove XP from a member')
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.describe(member='Member losing XP', amount='Amount of XP to remove')
     async def xp_remove(self, i, member: discord.Member, amount: app_commands.Range[int, 1, 1000000]):
+        if not await safe_defer(i, ephemeral=True):
+            return
         _, new_level, _, total = await self.bot.levels.modify_xp(i.guild_id, member.id, -amount)
-        await i.response.send_message(embed=success_embed('XP removed', f'{member.mention} lost **{amount:,} XP**.\nLevel: **{new_level}** • Total XP: **{total:,}**'), ephemeral=True)
+        await safe_send(i, embed=success_embed('XP removed', f'{member.mention} lost **{amount:,} XP**.\nLevel: **{new_level}** • Total XP: **{total:,}**'), ephemeral=True)
 
     @app_commands.command(name='xp-set', description='Set a member total XP value')
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.describe(member='Member to update', amount='New total XP value')
     async def xp_set(self, i, member: discord.Member, amount: app_commands.Range[int, 0, 10000000]):
+        if not await safe_defer(i, ephemeral=True):
+            return
         _, new_level, _, total = await self.bot.levels.modify_xp(i.guild_id, member.id, amount, set_value=True)
-        await i.response.send_message(embed=success_embed('XP set', f'{member.mention} now has **{total:,} total XP**.\nLevel: **{new_level}**'), ephemeral=True)
+        await safe_send(i, embed=success_embed('XP set', f'{member.mention} now has **{total:,} total XP**.\nLevel: **{new_level}**'), ephemeral=True)
 
     @app_commands.command(name='level-bonus', description='Give a role a leveling XP multiplier')
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.describe(role='Role receiving bonus XP', multiplier='XP multiplier from 1x to 10x')
     async def level_bonus(self, i, role: discord.Role, multiplier: app_commands.Range[int, 1, 10]):
+        if not await safe_defer(i, ephemeral=True):
+            return
         cfg = await self.bot.levels.settings(i.guild_id)
         bonuses = dict(cfg['bonus_roles'])
         bonuses[str(role.id)] = int(multiplier)
         await self.bot.levels.update_settings(i.guild_id, bonus_roles=bonuses)
-        await i.response.send_message(
+        await safe_send(
+            i,
             embed=success_embed('XP bonus saved', f'{role.mention} now earns **{multiplier}x XP** per eligible award.'),
             ephemeral=True,
         )
@@ -168,11 +190,14 @@ class Community(commands.Cog):
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
     async def level_bonus_remove(self, i, role: discord.Role):
+        if not await safe_defer(i, ephemeral=True):
+            return
         cfg = await self.bot.levels.settings(i.guild_id)
         bonuses = dict(cfg['bonus_roles'])
         bonuses.pop(str(role.id), None)
         await self.bot.levels.update_settings(i.guild_id, bonus_roles=bonuses)
-        await i.response.send_message(
+        await safe_send(
+            i,
             embed=success_embed('XP bonus removed', f'{role.mention} no longer receives a leveling multiplier.'),
             ephemeral=True,
         )
@@ -181,31 +206,37 @@ class Community(commands.Cog):
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
     async def level_exclude_channel(self, i, channel: discord.TextChannel):
+        if not await safe_defer(i, ephemeral=True):
+            return
         cfg = await self.bot.levels.settings(i.guild_id)
         channels = set(cfg['no_xp_channels'])
         channels.add(channel.id)
         await self.bot.levels.update_settings(i.guild_id, no_xp_channels=list(channels))
-        await i.response.send_message(embed=success_embed('Level exclusion added', f'{channel.mention} will no longer award XP.'), ephemeral=True)
+        await safe_send(i, embed=success_embed('Level exclusion added', f'{channel.mention} will no longer award XP.'), ephemeral=True)
 
     @app_commands.command(name='level-exclude-role', description='Exclude a role from XP')
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
     async def level_exclude_role(self, i, role: discord.Role):
+        if not await safe_defer(i, ephemeral=True):
+            return
         cfg = await self.bot.levels.settings(i.guild_id)
         roles = set(cfg['no_xp_roles'])
         roles.add(role.id)
         await self.bot.levels.update_settings(i.guild_id, no_xp_roles=list(roles))
-        await i.response.send_message(embed=success_embed('Level exclusion added', f'{role.mention} will no longer earn XP.'), ephemeral=True)
+        await safe_send(i, embed=success_embed('Level exclusion added', f'{role.mention} will no longer earn XP.'), ephemeral=True)
 
     @app_commands.command(name='uwuify', description='Enable or disable real-time UwUify for a member')
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_messages=True)
     async def uwuify(self, i, member: discord.Member, enabled: bool = True):
         if member.bot:
-            return await i.response.send_message(embed=error_embed('UwUify unavailable', 'Bot messages are ignored by the transformer.'), ephemeral=True)
+            return await safe_send(i, embed=error_embed('UwUify unavailable', 'Bot messages are ignored by the transformer.'), ephemeral=True)
+        if not await safe_defer(i, ephemeral=False):
+            return
         await self.bot.uwuify.set_enabled(i.guild_id, member.id, enabled)
         state = 'enabled' if enabled else 'disabled'
-        await i.response.send_message(embed=success_embed(f'UwUify {state}', f'Real-time UwUify is now **{state}** for {member.mention}.'))
+        await safe_send(i, embed=success_embed(f'UwUify {state}', f'Real-time UwUify is now **{state}** for {member.mention}.'))
 
     @app_commands.command(name='levelrole', description='Assign a role automatically when members reach a level')
     @app_commands.guild_only()
@@ -213,20 +244,26 @@ class Community(commands.Cog):
     @app_commands.checks.has_permissions(manage_roles=True)
     async def levelrole(self, i, level: app_commands.Range[int, 1, 10000], role: discord.Role):
         if role.is_default() or role.managed or role >= i.guild.me.top_role:
-            return await i.response.send_message(embed=error_embed('Role cannot be assigned', 'Choose a normal role below my highest role.'), ephemeral=True)
+            return await safe_send(i, embed=error_embed('Role cannot be assigned', 'Choose a normal role below my highest role.'), ephemeral=True)
+        if not await safe_defer(i, ephemeral=False):
+            return
         await self.bot.levels.set_role(i.guild_id, level, role.id)
-        await i.response.send_message(embed=success_embed('Level reward saved', f'Reaching level **{level}** now awards {role.mention}.'))
+        await safe_send(i, embed=success_embed('Level reward saved', f'Reaching level **{level}** now awards {role.mention}.'))
 
     @app_commands.command(name='levelrole-remove', description='Remove an automatic level-role reward')
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_roles=True)
     async def levelrole_remove(self, i, level: app_commands.Range[int, 1, 10000]):
+        if not await safe_defer(i, ephemeral=False):
+            return
         await self.bot.levels.remove_role(i.guild_id, level)
-        await i.response.send_message(embed=success_embed('Level reward removed', f'No role will be awarded at level **{level}**.'))
+        await safe_send(i, embed=success_embed('Level reward removed', f'No role will be awarded at level **{level}**.'))
 
     @app_commands.command(name='levelroles', description='List configured level-role rewards')
     @app_commands.guild_only()
     async def levelroles(self, i):
+        if not await safe_defer(i, ephemeral=False):
+            return
         rows = await self.bot.levels.configured_roles(i.guild_id)
         embed = info_embed('Level Roles', 'Automatic role rewards configured for this server.')
         if rows:
@@ -234,7 +271,7 @@ class Community(commands.Cog):
                 embed.add_field(name=f'Level {row.level}', value=f'<@&{row.role_id}>', inline=True)
         else:
             embed.description = 'No level-role rewards are configured yet.'
-        await i.response.send_message(embed=embed)
+        await safe_send(i, embed=embed)
 
     @app_commands.command(name='serverinfo', description='Show server information')
     @app_commands.guild_only()
@@ -249,7 +286,7 @@ class Community(commands.Cog):
         embed.add_field(name='Owner', value=g.owner.mention if g.owner else 'Unknown', inline=True)
         embed.add_field(name='Server ID', value=f'`{g.id}`', inline=True)
         embed.set_footer(text=f'Junior Atlas • {g.name}')
-        await i.response.send_message(embed=embed)
+        await safe_send(i, embed=embed)
 
     @app_commands.command(name='avatar', description='Show a member avatar')
     @app_commands.guild_only()
@@ -258,7 +295,7 @@ class Community(commands.Cog):
         embed = info_embed(f'{m.display_name} • Avatar', f'Viewing the current avatar for {m.mention}.')
         embed.set_image(url=m.display_avatar.url)
         embed.set_footer(text='Junior Atlas • Avatar viewer')
-        await i.response.send_message(embed=embed)
+        await safe_send(i, embed=embed)
 
 
 async def setup(bot):

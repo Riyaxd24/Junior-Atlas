@@ -12,6 +12,7 @@ import logging
 import discord
 from discord.ext import commands
 
+from bot.core.interactions import SafeView, safe_defer, safe_defer_context, safe_edit, safe_send
 from bot.services.game_sessions import GameStore
 from bot.services.games import (
     UNO_COLORS,
@@ -39,7 +40,7 @@ def _mention(player_id, members):
     return member.mention if member is not None else f"<@{player_id}>"
 
 
-class UnoLobbyView(discord.ui.View):
+class UnoLobbyView(SafeView):
     def __init__(self, bot, host, store):
         super().__init__(timeout=180)
         self.bot = bot
@@ -69,15 +70,15 @@ class UnoLobbyView(discord.ui.View):
 
     async def _refresh(self, interaction):
         self.start_button.disabled = len(self.players) < 2
-        await interaction.response.edit_message(embed=self._embed(), view=self)
+        await safe_edit(interaction, embed=self._embed(), view=self)
 
     @discord.ui.button(label="Join", style=discord.ButtonStyle.success, emoji="➕")
     async def join(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user in self.players:
-            await interaction.response.send_message("You already joined.", ephemeral=True)
+            await safe_send(interaction, "You already joined.", ephemeral=True)
             return
         if len(self.players) >= UnoEngine.MAX_PLAYERS:
-            await interaction.response.send_message("This lobby is full.", ephemeral=True)
+            await safe_send(interaction, "This lobby is full.", ephemeral=True)
             return
         self.players.append(interaction.user)
         await self._refresh(interaction)
@@ -85,10 +86,11 @@ class UnoLobbyView(discord.ui.View):
     @discord.ui.button(label="Leave", style=discord.ButtonStyle.secondary, emoji="➖")
     async def leave(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user not in self.players:
-            await interaction.response.send_message("You are not in this lobby.", ephemeral=True)
+            await safe_send(interaction, "You are not in this lobby.", ephemeral=True)
             return
         if interaction.user.id == self.host.id:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 "The host cannot leave. Press **Cancel** to close the lobby.", ephemeral=True
             )
             return
@@ -98,10 +100,12 @@ class UnoLobbyView(discord.ui.View):
     @discord.ui.button(label="Start", style=discord.ButtonStyle.primary, emoji="▶️")
     async def start_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.host.id:
-            await interaction.response.send_message("Only the host can start.", ephemeral=True)
+            await safe_send(interaction, "Only the host can start.", ephemeral=True)
             return
         if len(self.players) < 2:
-            await interaction.response.send_message("At least two players are needed.", ephemeral=True)
+            await safe_send(interaction, "At least two players are needed.", ephemeral=True)
+            return
+        if not await safe_defer(interaction, ephemeral=False, thinking=False):
             return
         engine = UnoEngine([member.id for member in self.players]).start()
         view = UnoGameView(
@@ -114,7 +118,7 @@ class UnoLobbyView(discord.ui.View):
         )
         await self.store.save(self.guild_id, self.channel_id or interaction.channel.id, UNO_KIND, engine)
         self.stop()
-        await interaction.response.edit_message(embed=view.make_embed(), view=view)
+        await safe_edit(interaction, embed=view.make_embed(), view=view)
         try:
             view.message = await interaction.original_response()
         except discord.HTTPException:
@@ -123,12 +127,13 @@ class UnoLobbyView(discord.ui.View):
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.danger, emoji="✖️")
     async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.host.id:
-            await interaction.response.send_message("Only the host can cancel.", ephemeral=True)
+            await safe_send(interaction, "Only the host can cancel.", ephemeral=True)
             return
         for child in self.children:
             child.disabled = True
         self.stop()
-        await interaction.response.edit_message(
+        await safe_edit(
+            interaction,
             embed=warning_embed("UNO lobby closed", "The host cancelled this lobby."),
             view=self,
         )
@@ -143,7 +148,7 @@ class UnoLobbyView(discord.ui.View):
                 pass
 
 
-class UnoGameView(discord.ui.View):
+class UnoGameView(SafeView):
     def __init__(self, bot, engine, members, store, guild_id, channel_id):
         super().__init__(timeout=600)
         self.bot = bot
@@ -228,31 +233,34 @@ class UnoGameView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id not in self.engine.player_ids:
-            await interaction.response.send_message("You are not part of this game.", ephemeral=True)
+            await safe_send(interaction, "You are not part of this game.", ephemeral=True)
             return False
         return True
 
     async def _replace(self, interaction):
         self._sync()
-        await interaction.response.edit_message(embed=self.make_embed(), view=self)
+        await safe_edit(interaction, embed=self.make_embed(), view=self)
 
     async def _on_color(self, interaction: discord.Interaction):
         self.selected_color = self.color_select.values[0]
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             f"Wild colour set to **{self.selected_color.title()}**. Now play your wild card.",
             ephemeral=True,
         )
 
     async def _on_card(self, interaction: discord.Interaction):
         if self.card_select.values[0] == "none":
-            await interaction.response.send_message("You have no cards to play.", ephemeral=True)
+            await safe_send(interaction, "You have no cards to play.", ephemeral=True)
             return
         card = self.engine.hand(self.engine.current_player())[int(self.card_select.values[0])]
         chosen = self.selected_color if card.color == "wild" else None
         try:
-            result = self.engine.play(interaction.user.id, int(self.card_select.values[0]), chosen)
+            self.engine.play(interaction.user.id, int(self.card_select.values[0]), chosen)
         except ValueError as error:
-            await interaction.response.send_message(str(error), ephemeral=True)
+            await safe_send(interaction, str(error), ephemeral=True)
+            return
+        if not await safe_defer(interaction, ephemeral=False, thinking=False):
             return
         self.selected_color = None
         await self.store.save(self.guild_id, self.channel_id, UNO_KIND, self.engine)
@@ -264,14 +272,18 @@ class UnoGameView(discord.ui.View):
         try:
             self.engine.draw(interaction.user.id)
         except ValueError as error:
-            await interaction.response.send_message(str(error), ephemeral=True)
+            await safe_send(interaction, str(error), ephemeral=True)
+            return
+        if not await safe_defer(interaction, ephemeral=False, thinking=False):
             return
         await self.store.save(self.guild_id, self.channel_id, UNO_KIND, self.engine)
         await self._replace(interaction)
 
     async def _on_rematch(self, interaction: discord.Interaction):
         if interaction.user.id not in self.engine.player_ids:
-            await interaction.response.send_message("Only players can start a rematch.", ephemeral=True)
+            await safe_send(interaction, "Only players can start a rematch.", ephemeral=True)
+            return
+        if not await safe_defer(interaction, ephemeral=False, thinking=False):
             return
         self.engine = UnoEngine(list(self.engine.player_ids)).start()
         self.selected_color = None
@@ -288,7 +300,7 @@ class UnoGameView(discord.ui.View):
                 pass
 
 
-class HandCricketView(discord.ui.View):
+class HandCricketView(SafeView):
     def __init__(self, bot, engine, members, store, guild_id, channel_id):
         super().__init__(timeout=900)
         self.bot = bot
@@ -346,7 +358,7 @@ class HandCricketView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id not in self.engine.player_ids:
-            await interaction.response.send_message("You are not part of this match.", ephemeral=True)
+            await safe_send(interaction, "You are not part of this match.", ephemeral=True)
             return False
         return True
 
@@ -355,12 +367,15 @@ class HandCricketView(discord.ui.View):
             try:
                 result = self.engine.submit(interaction.user.id, number)
             except ValueError as error:
-                await interaction.response.send_message(str(error), ephemeral=True)
+                await safe_send(interaction, str(error), ephemeral=True)
                 return
             if not result.ball_complete:
-                await interaction.response.send_message(
+                await safe_send(
+                    interaction,
                     f"You chose **{number}**. " + result.message, ephemeral=True
                 )
+                return
+            if not await safe_defer(interaction, ephemeral=False, thinking=False):
                 return
             await self.store.save(self.guild_id, self.channel_id, CRICKET_KIND, self.engine)
             if self.engine.game_over:
@@ -369,13 +384,15 @@ class HandCricketView(discord.ui.View):
                 if isinstance(child, discord.ui.Button) and child.custom_id != "hc:rematch":
                     child.disabled = self.engine.game_over
             self.rematch_button.disabled = not self.engine.game_over
-            await interaction.response.edit_message(embed=self.make_embed(), view=self)
+            await safe_edit(interaction, embed=self.make_embed(), view=self)
 
         return callback
 
     async def _on_rematch(self, interaction: discord.Interaction):
         if interaction.user.id not in self.engine.player_ids:
-            await interaction.response.send_message("Only players can start a rematch.", ephemeral=True)
+            await safe_send(interaction, "Only players can start a rematch.", ephemeral=True)
+            return
+        if not await safe_defer(interaction, ephemeral=False, thinking=False):
             return
         self.engine = HandCricketEngine(
             self.engine.player_ids[0], self.engine.player_ids[1], overs=self.engine.overs
@@ -384,7 +401,7 @@ class HandCricketView(discord.ui.View):
             if isinstance(child, discord.ui.Button):
                 child.disabled = child.custom_id == "hc:rematch"
         await self.store.save(self.guild_id, self.channel_id, CRICKET_KIND, self.engine)
-        await interaction.response.edit_message(embed=self.make_embed(), view=self)
+        await safe_edit(interaction, embed=self.make_embed(), view=self)
 
     async def on_timeout(self):
         for child in self.children:
@@ -404,6 +421,8 @@ class Games(commands.Cog):
     @commands.hybrid_command(name="uno", description="Start an interactive UNO game")
     @commands.guild_only()
     async def uno(self, ctx: commands.Context, resume: bool = False):
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         guild, channel = ctx.guild, ctx.channel
         if resume:
             engine = await self.store.load_engine(
@@ -449,6 +468,8 @@ class Games(commands.Cog):
         overs: int = 1,
         resume: bool = False,
     ):
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         guild, channel = ctx.guild, ctx.channel
         if resume:
             engine = await self.store.load_engine(

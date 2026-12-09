@@ -62,19 +62,22 @@ class Levels(commands.GroupCog, name='level'):
             inline=False,
         )
         embed.add_field(name='Stack Rewards', value=f'**{cfg["stack_awards"]}**', inline=True)
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        await safe_send(interaction, embed=embed, ephemeral=True)
 
     @app_commands.command(name='show', description='Show a member level and XP')
     @app_commands.guild_only()
     @app_commands.describe(member='Member to inspect')
     async def show(self, interaction: discord.Interaction, member: discord.Member | None = None):
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         member = member or interaction.user
         row = await self.bot.levels.get(interaction.guild.id, member.id)
         level = int(row.level) if row else 0
         xp = int(row.xp) if row else 0
         total = int(row.total_xp) if row else 0
         needed = self.bot.levels.xp_for_next_level(level)
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             embed=info_embed(
                 f'Level • {member.display_name}',
                 f'{member.mention} is **Level {level}** with **{xp:,} XP** progress and **{total:,} total XP**.\n'
@@ -87,11 +90,14 @@ class Levels(commands.GroupCog, name='level'):
     @app_commands.guild_only()
     @app_commands.describe(member='Member to inspect')
     async def rank(self, interaction: discord.Interaction, member: discord.Member | None = None):
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         member = member or interaction.user
         row = await self.bot.levels.get(interaction.guild.id, member.id)
         rank = await self.bot.levels.rank(interaction.guild.id, member.id) if row else None
         total = int(row.total_xp) if row else 0
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             embed=info_embed(
                 f'Rank • {member.display_name}',
                 f'{member.mention} is **#{rank}** with **{total:,} total XP**.' if rank else f'{member.mention} is currently unranked.'
@@ -102,6 +108,8 @@ class Levels(commands.GroupCog, name='level'):
     @app_commands.command(name='achievements', description='Show unlocked achievements')
     @app_commands.guild_only()
     async def achievements(self, interaction: discord.Interaction, member: discord.Member | None = None):
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         member = member or interaction.user
         unlocked = await self.bot.achievements.list_for_member(
             interaction.guild.id,
@@ -111,7 +119,8 @@ class Levels(commands.GroupCog, name='level'):
             f"**{achievement.name}** — {achievement.description}"
             for achievement in unlocked
         ]
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             embed=info_embed(
                 f"Achievements • {member.display_name}",
                 "\n".join(lines) if lines else "No achievements unlocked yet.",
@@ -123,15 +132,18 @@ class Levels(commands.GroupCog, name='level'):
     @app_commands.guild_only()
     @app_commands.describe(limit='Number of members to show')
     async def leaderboard(self, interaction: discord.Interaction, limit: app_commands.Range[int, 1, 25] = 10):
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         rows = await self.bot.levels.leaderboard(interaction.guild.id, limit)
         if not rows:
-            return await interaction.response.send_message(embed=info_embed('Leaderboard', 'No XP has been earned yet.'), ephemeral=True)
+            return await safe_send(interaction, embed=info_embed('Leaderboard', 'No XP has been earned yet.'), ephemeral=True)
         lines = []
         for position, row in enumerate(rows, 1):
             member = interaction.guild.get_member(row.user_id)
             name = member.display_name if member else f'User {row.user_id}'
             lines.append(f'**#{position}** {name} — Level **{row.level}** • **{row.total_xp:,} XP**')
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             embed=info_embed(f'{interaction.guild.name} • XP Leaderboard', '\n'.join(lines)),
             ephemeral=True,
         )
@@ -169,6 +181,8 @@ class Levels(commands.GroupCog, name='level'):
         xp_per_letter: app_commands.Range[int, 1, 100] | None = None,
         max_letter_xp: app_commands.Range[int, 1, 10000] | None = None,
     ):
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         values = {}
         if enabled is not None:
             values['enabled'] = enabled
@@ -183,7 +197,8 @@ class Levels(commands.GroupCog, name='level'):
         if channel is not None:
             error = self._channel_permission_error(channel, interaction.guild.me, embed_links=True)
             if error:
-                return await interaction.response.send_message(
+                return await safe_send(
+                    interaction,
                     f'❌ I cannot use {channel.mention}. {error}',
                     ephemeral=True,
                 )
@@ -206,9 +221,12 @@ class Levels(commands.GroupCog, name='level'):
     @app_commands.checks.has_permissions(manage_guild=True)
     @app_commands.describe(channel='Channel where level-up announcements should be sent')
     async def channel(self, interaction: discord.Interaction, channel: discord.TextChannel):
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         error = self._channel_permission_error(channel, interaction.guild.me, embed_links=True)
         if error:
-            return await interaction.response.send_message(
+            return await safe_send(
+                interaction,
                 f'❌ I cannot use {channel.mention}. {error}',
                 ephemeral=True,
             )
@@ -217,7 +235,8 @@ class Levels(commands.GroupCog, name='level'):
             announcement_channel_id=channel.id,
             announce=True,
         )
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             embed=success_embed('Level-up channel set', f'Announcements will now be sent only in {channel.mention}.'),
             ephemeral=True,
         )
@@ -226,11 +245,14 @@ class Levels(commands.GroupCog, name='level'):
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_guild=True)
     async def channel_reset(self, interaction: discord.Interaction):
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         await self.bot.levels.update_settings(
             interaction.guild.id,
             announcement_channel_id=None,
         )
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             embed=success_embed('Level-up channel reset', 'Announcements will use the channel where the level-up happened.'),
             ephemeral=True,
         )
@@ -240,8 +262,11 @@ class Levels(commands.GroupCog, name='level'):
     @app_commands.checks.has_permissions(manage_guild=True)
     @app_commands.describe(channel='Only this channel will generate XP')
     async def xp_channel(self, interaction: discord.Interaction, channel: discord.TextChannel):
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         await self.bot.levels.update_settings(interaction.guild.id, xp_channels=[channel.id])
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             embed=success_embed('XP channel set', f'XP is now earned only from {channel.mention}.'),
             ephemeral=True,
         )
@@ -250,8 +275,11 @@ class Levels(commands.GroupCog, name='level'):
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_guild=True)
     async def xp_channel_reset(self, interaction: discord.Interaction):
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         await self.bot.levels.update_settings(interaction.guild.id, xp_channels=[])
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             embed=success_embed('XP channel reset', 'XP can now be earned in all eligible channels.'),
             ephemeral=True,
         )
@@ -259,9 +287,11 @@ class Levels(commands.GroupCog, name='level'):
     @app_commands.command(name='xp-channels', description='Show configured XP channels')
     @app_commands.guild_only()
     async def xp_channels(self, interaction: discord.Interaction):
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         cfg = await self.bot.levels.settings(interaction.guild.id)
         value = ', '.join(f'<#{cid}>' for cid in cfg['xp_channels']) if cfg['xp_channels'] else 'All eligible channels'
-        await interaction.response.send_message(embed=info_embed('XP Channels', value), ephemeral=True)
+        await safe_send(interaction, embed=info_embed('XP Channels', value), ephemeral=True)
 
     @app_commands.command(name='xp-add', description='Add XP to a member')
     @app_commands.guild_only()
@@ -306,11 +336,14 @@ class Levels(commands.GroupCog, name='level'):
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_guild=True)
     async def level_bonus(self, interaction: discord.Interaction, role: discord.Role, multiplier: app_commands.Range[int, 1, 10]):
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         cfg = await self.bot.levels.settings(interaction.guild.id)
         bonuses = dict(cfg['bonus_roles'])
         bonuses[str(role.id)] = int(multiplier)
         await self.bot.levels.update_settings(interaction.guild.id, bonus_roles=bonuses)
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             embed=success_embed('XP bonus saved', f'{role.mention} now receives **{multiplier}x XP**.'),
             ephemeral=True,
         )
@@ -319,11 +352,14 @@ class Levels(commands.GroupCog, name='level'):
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_guild=True)
     async def level_bonus_remove(self, interaction: discord.Interaction, role: discord.Role):
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         cfg = await self.bot.levels.settings(interaction.guild.id)
         bonuses = dict(cfg['bonus_roles'])
         bonuses.pop(str(role.id), None)
         await self.bot.levels.update_settings(interaction.guild.id, bonus_roles=bonuses)
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             embed=success_embed('XP bonus removed', f'{role.mention} no longer receives a leveling multiplier.'),
             ephemeral=True,
         )
@@ -332,11 +368,14 @@ class Levels(commands.GroupCog, name='level'):
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_guild=True)
     async def exclude_channel(self, interaction: discord.Interaction, channel: discord.TextChannel):
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         cfg = await self.bot.levels.settings(interaction.guild.id)
         channels = set(cfg['no_xp_channels'])
         channels.add(channel.id)
         await self.bot.levels.update_settings(interaction.guild.id, no_xp_channels=list(channels))
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             embed=success_embed('XP exclusion added', f'{channel.mention} will no longer award XP.'),
             ephemeral=True,
         )
@@ -345,11 +384,14 @@ class Levels(commands.GroupCog, name='level'):
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_guild=True)
     async def exclude_role(self, interaction: discord.Interaction, role: discord.Role):
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         cfg = await self.bot.levels.settings(interaction.guild.id)
         roles = set(cfg['no_xp_roles'])
         roles.add(role.id)
         await self.bot.levels.update_settings(interaction.guild.id, no_xp_roles=list(roles))
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             embed=success_embed('XP exclusion added', f'{role.mention} will no longer award XP.'),
             ephemeral=True,
         )
@@ -358,6 +400,8 @@ class Levels(commands.GroupCog, name='level'):
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_guild=True)
     async def config(self, interaction: discord.Interaction):
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         await self._send_settings(interaction)
 
 

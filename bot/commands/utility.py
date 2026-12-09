@@ -4,6 +4,7 @@ from discord.ext import commands
 from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 
+from bot.core.interactions import safe_defer, safe_send
 from bot.ui import error_embed, info_embed, success_embed
 
 
@@ -17,12 +18,14 @@ class Utility(commands.Cog):
         embed.add_field(name='Gateway', value=f'`{self.bot.latency * 1000:.0f} ms`', inline=True)
         embed.add_field(name='Shard', value=f'`{i.guild.shard_id if i.guild else "DM"}`', inline=True)
         embed.set_footer(text='Junior Atlas • Live connection status')
-        await i.response.send_message(embed=embed)
+        await safe_send(i, embed=embed)
 
     @app_commands.command(name='health', description='Show database, Redis and bot health')
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_guild=True)
     async def health(self, i: discord.Interaction):
+        if not await safe_defer(i, ephemeral=True):
+            return
         try:
             db = await self.bot.db.health()
         except (SQLAlchemyError, RedisError, OSError, TimeoutError, RuntimeError):
@@ -38,7 +41,7 @@ class Utility(commands.Cog):
         embed.add_field(name='Redis', value='🟢 Online' if redis else '🔴 Offline', inline=True)
         embed.add_field(name='Discord Gateway', value='🟢 Ready' if ready else '🔴 Not ready', inline=True)
         embed.set_footer(text='Junior Atlas • Restricted to server managers')
-        await i.response.send_message(embed=embed, ephemeral=True)
+        await safe_send(i, embed=embed, ephemeral=True)
 
 
 async def setup(bot):

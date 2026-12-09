@@ -7,6 +7,7 @@ import discord
 from discord import app_commands, ui
 from discord.ext import commands
 
+from bot.core.interactions import safe_defer, safe_modal, safe_send
 from bot.models import GuildConfig
 
 log = logging.getLogger(__name__)
@@ -129,26 +130,28 @@ class TemplateEditModal(ui.Modal):
         self.add_item(self.footer_text)
 
     async def on_submit(self, interaction: discord.Interaction):
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         error = validate_template(self.message.value)
         if error:
-            return await interaction.response.send_message(f'❌ {error}', ephemeral=True)
+            return await safe_send(interaction, f'❌ {error}', ephemeral=True)
 
         if self.embed_title.value and self.embed_title.value.strip():
             title_error = validate_template(self.embed_title.value)
             if title_error:
-                return await interaction.response.send_message(f'❌ Title Error: {title_error}', ephemeral=True)
+                return await safe_send(interaction, f'❌ Title Error: {title_error}', ephemeral=True)
 
         img_val = self.image_url.value.strip() if self.image_url.value else ""
         if img_val:
             img_error = validate_template(img_val)
             if img_error:
-                return await interaction.response.send_message(f'❌ Image URL Error: {img_error}', ephemeral=True)
+                return await safe_send(interaction, f'❌ Image URL Error: {img_error}', ephemeral=True)
 
         footer_val = self.footer_text.value.strip() if self.footer_text.value else ""
         if footer_val:
             footer_error = validate_template(footer_val)
             if footer_error:
-                return await interaction.response.send_message(f'❌ Footer Error: {footer_error}', ephemeral=True)
+                return await safe_send(interaction, f'❌ Footer Error: {footer_error}', ephemeral=True)
 
         await self.cog._save(
             interaction.guild_id,
@@ -159,18 +162,16 @@ class TemplateEditModal(ui.Modal):
                 f'{self.kind}_footer_text': footer_val
             }
         )
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             f'✅ Successfully updated **{self.kind.title()}** template!',
-            ephemeral=True
+            ephemeral=True,
         )
 
     async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
         log.error("Failed to save template via modal for guild %s", interaction.guild_id, exc_info=error)
         msg = "❌ An error occurred while saving your configuration. Please try again."
-        if interaction.response.is_done():
-            await interaction.followup.send(msg, ephemeral=True)
-        else:
-            await interaction.response.send_message(msg, ephemeral=True)
+        await safe_send(interaction, msg, ephemeral=True)
 
 
 class Greeting(commands.Cog):
@@ -325,25 +326,29 @@ class Greeting(commands.Cog):
         current_image = cfg.get(f'{kind}_image_url', '')
         current_footer = cfg.get(f'{kind}_footer_text', '')
         modal = TemplateEditModal(self, kind, current_msg, current_title, current_image, current_footer)
-        await interaction.response.send_modal(modal)
+        await safe_modal(interaction, modal)
 
     @group.command(name='toggle', description='Enable or disable welcome or goodbye features')
     @app_commands.guild_only()
     @app_commands.choices(kind=KIND_CHOICES)
     @app_commands.checks.has_permissions(manage_guild=True)
     async def toggle(self, interaction: discord.Interaction, kind: str, state: bool):
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         await self._save(interaction.guild_id, **{f'{kind}_enabled': state})
         status_str = "enabled" if state else "disabled"
-        await interaction.response.send_message(f'✅ **{kind.title()}** notifications are now **{status_str}**.', ephemeral=True)
+        await safe_send(interaction, f'✅ **{kind.title()}** notifications are now **{status_str}**.', ephemeral=True)
 
     @group.command(name='embed', description='Toggle embed mode vs plain text message mode')
     @app_commands.guild_only()
     @app_commands.choices(kind=KIND_CHOICES)
     @app_commands.checks.has_permissions(manage_guild=True)
     async def toggle_embed(self, interaction: discord.Interaction, kind: str, enable_embed: bool):
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         await self._save(interaction.guild_id, **{f'{kind}_embed_enabled': enable_embed})
         mode = "Embeds" if enable_embed else "Plain Text Messages"
-        await interaction.response.send_message(f'✅ **{kind.title()}** output mode set to **{mode}**.', ephemeral=True)
+        await safe_send(interaction, f'✅ **{kind.title()}** output mode set to **{mode}**.', ephemeral=True)
 
     @group.command(name='color', description='Set custom hex color for embed border')
     @app_commands.guild_only()
@@ -352,10 +357,11 @@ class Greeting(commands.Cog):
     async def set_color(self, interaction: discord.Interaction, kind: str, hex_code: str):
         parsed = parse_color(hex_code, None)
         if parsed is None:
-            return await interaction.response.send_message('❌ Invalid Hex color code. Example: `#5865F2` or `0xFF0000`.', ephemeral=True)
-
+            return await safe_send(interaction, '❌ Invalid Hex color code. Example: `#5865F2` or `0xFF0000`.', ephemeral=True)
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         await self._save(interaction.guild_id, **{f'{kind}_embed_color': parsed})
-        await interaction.response.send_message(f'✅ Updated **{kind.title()}** embed color to `{hex_code}`.', ephemeral=True)
+        await safe_send(interaction, f'✅ Updated **{kind.title()}** embed color to `{hex_code}`.', ephemeral=True)
 
     @group.command(name='image', description='Set or remove an animated GIF or static image banner')
     @app_commands.guild_only()
@@ -366,7 +372,7 @@ class Greeting(commands.Cog):
             url = url.strip()
             err = validate_template(url)
             if err:
-                return await interaction.response.send_message(f'❌ {err}', ephemeral=True)
+                return await safe_send(interaction, f'❌ {err}', ephemeral=True)
             sample = url.format(
                 mention='@user', name='Member', username='member', server='Server',
                 count=1, membercount=1, inviter='Unknown', inviter_name='Unknown',
@@ -376,16 +382,19 @@ class Greeting(commands.Cog):
             )
             parsed = urlsplit(sample)
             if parsed.scheme not in ('http', 'https') or not parsed.netloc:
-                return await interaction.response.send_message(
+                return await safe_send(
+                    interaction,
                     '❌ Use a valid HTTP(S) image URL, optionally with supported placeholders.',
                     ephemeral=True,
                 )
 
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         await self._save(interaction.guild_id, **{f'{kind}_image_url': url or ''})
         if url:
-            await interaction.response.send_message(f'✅ Updated **{kind.title()}** banner image/GIF URL.', ephemeral=True)
+            await safe_send(interaction, f'✅ Updated **{kind.title()}** banner image/GIF URL.', ephemeral=True)
         else:
-            await interaction.response.send_message(f'🗑️ Removed **{kind.title()}** banner image/GIF.', ephemeral=True)
+            await safe_send(interaction, f'🗑️ Removed **{kind.title()}** banner image/GIF.', ephemeral=True)
 
     @group.command(name='preview', description='Preview how your configured greeting message will look')
     @app_commands.guild_only()
@@ -393,23 +402,27 @@ class Greeting(commands.Cog):
     @app_commands.checks.has_permissions(manage_guild=True)
     async def preview(self, interaction: discord.Interaction, kind: str):
         if not isinstance(interaction.user, discord.Member):
-            return await interaction.response.send_message("❌ This command must be run inside a guild.", ephemeral=True)
+            return await safe_send(interaction, "❌ This command must be run inside a guild.", ephemeral=True)
+        if not await safe_defer(interaction, ephemeral=True):
+            return
 
         cfg = await self.bot.guild_config.get(interaction.guild_id)
         
         if cfg.get(f'{kind}_embed_enabled', True):
             embed = self.build_embed(kind, interaction.user, cfg)
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 content=f"👀 **[Preview] {kind.title()} Message:**",
                 embed=embed,
-                ephemeral=True
+                ephemeral=True,
             )
         else:
             msg_template = cfg.get(f'{kind}_message', 'Welcome {mention} to {server}!')
             formatted_msg = self._format_placeholders(msg_template, interaction.user)
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 content=f"👀 **[Preview] {kind.title()} Message:**\n{formatted_msg}",
-                ephemeral=True
+                ephemeral=True,
             )
 
     @group.command(name='test', description='Send a live test message directly to the configured channel')
@@ -418,13 +431,16 @@ class Greeting(commands.Cog):
     @app_commands.checks.has_permissions(manage_guild=True)
     async def test(self, interaction: discord.Interaction, kind: str):
         if not isinstance(interaction.user, discord.Member):
-            return await interaction.response.send_message("❌ Commands must be run inside a guild.", ephemeral=True)
+            return await safe_send(interaction, "❌ Commands must be run inside a guild.", ephemeral=True)
+        if not await safe_defer(interaction, ephemeral=True):
+            return
 
         cfg = await self.bot.guild_config.get(interaction.guild_id)
         channel_id = cfg.get(f'{kind}_channel_id')
         channel = interaction.guild.get_channel(channel_id) if channel_id else None
         if channel is None:
-            return await interaction.response.send_message(
+            return await safe_send(
+                interaction,
                 f"❌ No {kind} channel is configured, or the configured channel no longer exists.",
                 ephemeral=True,
             )
@@ -435,18 +451,19 @@ class Greeting(commands.Cog):
             require_embed=bool(cfg.get(f'{kind}_embed_enabled', True)),
         )
         if not ok:
-            return await interaction.response.send_message(
+            return await safe_send(
+                interaction,
                 f"❌ I cannot send the test greeting in {channel.mention}. Missing: {missing}.",
                 ephemeral=True,
             )
 
-        await interaction.response.defer(ephemeral=True)
         try:
             delivered = await self.bot.greeting_worker.deliver(
                 interaction.user, kind, force_channel=channel, test_mode=True
             )
             if not delivered:
-                return await interaction.followup.send(
+                return await safe_send(
+                    interaction,
                     f"❌ The {kind} test was not delivered. Check the greeting settings and bot logs.",
                     ephemeral=True,
                 )
@@ -455,7 +472,8 @@ class Greeting(commands.Cog):
                 "slash greeting test failed guild=%s kind=%s error=%s",
                 interaction.guild_id, kind, type(exc).__name__,
             )
-            return await interaction.followup.send(
+            return await safe_send(
+                interaction,
                 f"❌ The {kind} test failed: {str(exc)[:300]}",
                 ephemeral=True,
             )
@@ -464,11 +482,13 @@ class Greeting(commands.Cog):
                 "slash greeting test crashed guild=%s kind=%s user=%s",
                 interaction.guild_id, kind, interaction.user.id,
             )
-            return await interaction.followup.send(
+            return await safe_send(
+                interaction,
                 "❌ Greeting test failed unexpectedly. Check the bot logs.",
                 ephemeral=True,
             )
-        await interaction.followup.send(
+        await safe_send(
+            interaction,
             f"✅ {kind.title()} test delivered to {channel.mention}.",
             ephemeral=True,
         )
@@ -485,18 +505,21 @@ class Greeting(commands.Cog):
     ):
         me = interaction.guild.me if interaction.guild else None
         if me is None:
-            return await interaction.response.send_message('❌ Cannot resolve bot permissions.', ephemeral=True)
+            return await safe_send(interaction, '❌ Cannot resolve bot permissions.', ephemeral=True)
+        if not await safe_defer(interaction, ephemeral=False):
+            return
 
         cfg = await self.bot.guild_config.get(interaction.guild_id)
         ok, missing = self._can_send(channel, me, require_embed=bool(cfg.get(f'{kind}_embed_enabled', True)))
         if not ok:
-            return await interaction.response.send_message(
+            return await safe_send(
+                interaction,
                 f'❌ Permission check failed for {channel.mention}. Missing: **{missing}**.',
-                ephemeral=True
+                ephemeral=True,
             )
 
         await self._save(interaction.guild_id, **{f'{kind}_channel_id': channel.id})
-        await interaction.response.send_message(f'✅ {kind.title()} channel updated to {channel.mention}.')
+        await safe_send(interaction, f'✅ {kind.title()} channel updated to {channel.mention}.')
 
     @group.command(name='roles', description='Configure roles automatically assigned when a member joins')
     @app_commands.guild_only()
@@ -523,28 +546,34 @@ class Greeting(commands.Cog):
             managed_roles = [r for r in selected_roles if r.managed or r.is_default()]
 
             if bot_invalid:
-                return await interaction.response.send_message(
+                return await safe_send(
+                    interaction,
                     '❌ Cannot assign roles higher than or equal to my highest role: ' +
                     ', '.join(r.mention for r in bot_invalid),
-                    ephemeral=True
+                    ephemeral=True,
                 )
             if user_invalid:
-                return await interaction.response.send_message(
+                return await safe_send(
+                    interaction,
                     '❌ You cannot configure roles higher than or equal to your own top role: ' +
                     ', '.join(r.mention for r in user_invalid),
-                    ephemeral=True
+                    ephemeral=True,
                 )
             if managed_roles:
-                return await interaction.response.send_message(
+                return await safe_send(
+                    interaction,
                     '❌ Integration, managed, or @everyone roles cannot be auto-assigned: ' +
                     ', '.join(r.mention for r in managed_roles),
-                    ephemeral=True
+                    ephemeral=True,
                 )
 
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         await self.bot.welcome_engine.save(interaction.guild_id, auto_role_ids=[r.id for r in selected_roles])
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             '✅ Auto-assign roles updated: ' + (', '.join(r.mention for r in selected_roles) if selected_roles else 'Cleared all.'),
-            ephemeral=True
+            ephemeral=True,
         )
 
     @group.command(name='reset', description='Reset greeting options back to default settings')
@@ -552,6 +581,8 @@ class Greeting(commands.Cog):
     @app_commands.choices(kind=KIND_CHOICES)
     @app_commands.checks.has_permissions(manage_guild=True)
     async def reset(self, interaction: discord.Interaction, kind: str):
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         defaults = {
             f'{kind}_enabled': True,
             f'{kind}_channel_id': None,
@@ -565,12 +596,14 @@ class Greeting(commands.Cog):
             f'{kind}_footer_text': 'User ID: {user_id}'
         }
         await self._save(interaction.guild_id, **defaults)
-        await interaction.response.send_message(f'🔄 Reset **{kind.title()}** configuration to default settings.', ephemeral=True)
+        await safe_send(interaction, f'🔄 Reset **{kind.title()}** configuration to default settings.', ephemeral=True)
 
     @group.command(name='status', description='View complete greeting configuration status')
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_guild=True)
     async def status(self, interaction: discord.Interaction):
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         cfg = await self.bot.guild_config.get(interaction.guild_id)
         settings = await self.bot.welcome_engine.get(interaction.guild_id, cfg)
 
@@ -607,7 +640,7 @@ class Greeting(commands.Cog):
         auto_roles = [f"<@&{rid}>" for rid in settings.get('auto_role_ids', [])]
         embed.add_field(name="Auto Roles", value=", ".join(auto_roles) if auto_roles else "None", inline=False)
 
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        await safe_send(interaction, embed=embed, ephemeral=True)
 
 
 async def setup(bot):

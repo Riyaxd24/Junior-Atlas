@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
+from bot.core.interactions import safe_defer, safe_send
 from bot.services.automod_v3 import (
     ESCALATION_ACTIONS,
     RULE_ACTIONS,
@@ -51,10 +51,13 @@ class AutoMod(commands.Cog):
         timeout_seconds: app_commands.Range[int, 1, 2419200] = 300,
     ):
         if interaction.guild is None:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 "This command only works in a server.",
                 ephemeral=True,
             )
+            return
+        if not await safe_defer(interaction, ephemeral=True):
             return
         try:
             await AutoModService(self.bot.db, self.bot.cache).configure_rule(
@@ -66,9 +69,10 @@ class AutoMod(commands.Cog):
                 duration_seconds=timeout_seconds,
             )
         except ValueError as error:
-            await interaction.response.send_message(str(error), ephemeral=True)
+            await safe_send(interaction, str(error), ephemeral=True)
             return
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             f"{filter_type.name} is {'enabled' if enabled else 'disabled'} "
             f"(threshold {threshold}, action {action.value}).",
             ephemeral=True,
@@ -120,10 +124,13 @@ class AutoMod(commands.Cog):
         exempt,
     ):
         if interaction.guild is None:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 "This command only works in a server.",
                 ephemeral=True,
             )
+            return
+        if not await safe_defer(interaction, ephemeral=True):
             return
         await AutoModService(self.bot.db, self.bot.cache).set_exemption(
             interaction.guild.id,
@@ -132,7 +139,8 @@ class AutoMod(commands.Cog):
             channel=channel,
             exempt=exempt,
         )
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             f"AutoMod exemption {'added' if exempt else 'removed'}.",
             ephemeral=True,
         )
@@ -146,10 +154,13 @@ class AutoMod(commands.Cog):
         enabled: bool,
     ):
         if interaction.guild is None:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 "This command only works in a server.",
                 ephemeral=True,
             )
+            return
+        if not await safe_defer(interaction, ephemeral=True):
             return
         try:
             await AutoModService(self.bot.db, self.bot.cache).configure_word(
@@ -158,9 +169,10 @@ class AutoMod(commands.Cog):
                 enabled,
             )
         except ValueError as error:
-            await interaction.response.send_message(str(error), ephemeral=True)
+            await safe_send(interaction, str(error), ephemeral=True)
             return
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             f"`{word.strip()}` {'added to' if enabled else 'removed from'} blocked words.",
             ephemeral=True,
         )
@@ -179,10 +191,13 @@ class AutoMod(commands.Cog):
         enabled: bool,
     ):
         if interaction.guild is None:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 "This command only works in a server.",
                 ephemeral=True,
             )
+            return
+        if not await safe_defer(interaction, ephemeral=True):
             return
         try:
             await AutoModService(self.bot.db, self.bot.cache).configure_link_domain(
@@ -192,9 +207,10 @@ class AutoMod(commands.Cog):
                 enabled,
             )
         except ValueError as error:
-            await interaction.response.send_message(str(error), ephemeral=True)
+            await safe_send(interaction, str(error), ephemeral=True)
             return
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             f"Link domain `{domain}` {mode.value} rule updated.",
             ephemeral=True,
         )
@@ -213,10 +229,13 @@ class AutoMod(commands.Cog):
         timeout_seconds: app_commands.Range[int, 1, 2419200] = 300,
     ):
         if interaction.guild is None:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 "This command only works in a server.",
                 ephemeral=True,
             )
+            return
+        if not await safe_defer(interaction, ephemeral=True):
             return
         try:
             await AutoModService(self.bot.db, self.bot.cache).set_escalation(
@@ -229,9 +248,10 @@ class AutoMod(commands.Cog):
                 window_seconds=window_hours * 3600,
             )
         except ValueError as error:
-            await interaction.response.send_message(str(error), ephemeral=True)
+            await safe_send(interaction, str(error), ephemeral=True)
             return
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             f"Escalation {('configured' if enabled else 'removed')} "
             f"for {filter_type.name}.",
             ephemeral=True,
@@ -246,9 +266,13 @@ class AutoMod(commands.Cog):
     @app_commands.default_permissions(manage_guild=True)
     async def status(self, interaction: discord.Interaction):
         if interaction.guild is None:
-            await interaction.response.send_message(
-                "This command only works in a server.", ephemeral=True
+            await safe_send(
+                interaction,
+                "This command only works in a server.",
+                ephemeral=True,
             )
+            return
+        if not await safe_defer(interaction, ephemeral=True):
             return
         config = await self.bot.guild_config.get(interaction.guild.id)
         rules = await self._service().rules(interaction.guild.id)
@@ -277,20 +301,25 @@ class AutoMod(commands.Cog):
                 inline=False,
             )
         embed.set_footer(text="Message checks run once per message in the main event pipeline.")
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        await safe_send(interaction, embed=embed, ephemeral=True)
 
     @automod.command(name="toggle", description="Enable or disable AutoMod for this server")
     @app_commands.default_permissions(administrator=True)
     async def toggle(self, interaction: discord.Interaction, enabled: bool):
         if interaction.guild is None:
-            await interaction.response.send_message(
-                "This command only works in a server.", ephemeral=True
+            await safe_send(
+                interaction,
+                "This command only works in a server.",
+                ephemeral=True,
             )
+            return
+        if not await safe_defer(interaction, ephemeral=True):
             return
         await self.bot.guild_config.update(
             interaction.guild.id, automod_enabled=enabled
         )
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             f"AutoMod is now **{'enabled' if enabled else 'disabled'}**. "
             "Individual filters still need to be enabled with `/automod rule`.",
             ephemeral=True,

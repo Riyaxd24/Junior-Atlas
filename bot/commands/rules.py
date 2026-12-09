@@ -10,6 +10,8 @@ from discord import app_commands
 from discord.ext import commands
 from sqlalchemy.exc import SQLAlchemyError
 
+from bot.core.interactions import SafeView, safe_defer, safe_send
+
 COMMAND_ERRORS = (
     discord.HTTPException, ValueError, TypeError, KeyError, OSError, SQLAlchemyError,
 )
@@ -47,7 +49,7 @@ class RoleToggleButton(discord.ui.Button):
         await self.view._toggle(interaction, self.slot_number)
 
 
-class RulesPanelView(discord.ui.View):
+class RulesPanelView(SafeView):
     """Four persistent role-toggle buttons; state is always read from the DB."""
 
     def __init__(self, cog: Rules, guild_id: int, panel: dict):
@@ -67,7 +69,8 @@ class RulesPanelView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.guild is None or interaction.guild.id != self.guild_id:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 "This rules panel belongs to a different server.", ephemeral=True
             )
             return False
@@ -75,49 +78,53 @@ class RulesPanelView(discord.ui.View):
 
     async def on_error(self, interaction: discord.Interaction, error: Exception, item):
         self.cog.bot.log.error("rules panel button failed: %r", error, exc_info=(type(error), error, error.__traceback__))
-        if interaction.response.is_done():
-            await interaction.followup.send(
-                "The role toggle failed. Check the bot's role permissions.", ephemeral=True
-            )
-        else:
-            await interaction.response.send_message(
-                "The role toggle failed. Check the bot's role permissions.", ephemeral=True
-            )
+        await safe_send(
+            interaction,
+            "The role toggle failed. Check the bot's role permissions.", ephemeral=True
+        )
 
     async def _toggle(self, interaction: discord.Interaction, slot_number: int):
         guild = interaction.guild
         if not isinstance(interaction.user, discord.Member):
-            return await interaction.response.send_message(
+            return await safe_send(
+                interaction,
                 "This button only works inside the server.", ephemeral=True
             )
+        if not await safe_defer(interaction, ephemeral=True):
+            return
 
         settings = await self.cog.bot.welcome_engine.get(guild.id)
         panel = settings.get("rules_panel") or {}
         slots = panel.get("buttons") or []
         if slot_number > len(slots):
-            return await interaction.response.send_message(
+            return await safe_send(
+                interaction,
                 "This access button is not configured.", ephemeral=True
             )
         slot = slots[slot_number - 1]
         role_id = slot.get("role_id")
         role = guild.get_role(int(role_id)) if role_id else None
         if role is None:
-            return await interaction.response.send_message(
+            return await safe_send(
+                interaction,
                 "This access button is not configured yet.", ephemeral=True
             )
 
         me = guild.me
         if me is None or not me.guild_permissions.manage_roles:
-            return await interaction.response.send_message(
+            return await safe_send(
+                interaction,
                 "Junior Atlas needs the Manage Roles permission to change access roles.", ephemeral=True
             )
         if role.is_default() or role.managed or role >= me.top_role:
-            return await interaction.response.send_message(
+            return await safe_send(
+                interaction,
                 "That role can no longer be assigned. Ask an administrator to reconfigure this button.",
                 ephemeral=True,
             )
         if any(getattr(role.permissions, name, False) for name in DANGEROUS_ROLE_PERMISSIONS):
-            return await interaction.response.send_message(
+            return await safe_send(
+                interaction,
                 "This role has elevated permissions and cannot be self-assigned.", ephemeral=True
             )
 
@@ -130,15 +137,17 @@ class RulesPanelView(discord.ui.View):
                 await member.add_roles(role, reason="Junior Atlas rules-panel access toggle")
                 message = f"Added {role.name}. Channels configured for this role should now be accessible."
         except discord.Forbidden:
-            return await interaction.response.send_message(
+            return await safe_send(
+                interaction,
                 "Discord denied the role change. Check Junior Atlas' role hierarchy and Manage Roles permission.",
                 ephemeral=True,
             )
         except discord.HTTPException:
-            return await interaction.response.send_message(
+            return await safe_send(
+                interaction,
                 "Discord could not update your role. Please try again.", ephemeral=True
             )
-        await interaction.response.send_message(message, ephemeral=True)
+        await safe_send(interaction, message, ephemeral=True)
 
 
 class Rules(commands.Cog):
@@ -149,9 +158,7 @@ class Rules(commands.Cog):
         self._registered_messages: set[int] = set()
 
     async def _reply(self, interaction: discord.Interaction, content, **kwargs):
-        if interaction.response.is_done():
-            return await interaction.followup.send(content, **kwargs)
-        return await interaction.response.send_message(content, **kwargs)
+        return await safe_send(interaction, content, **kwargs)
 
     async def _panel(self, guild_id: int) -> dict | None:
         settings = await self.bot.welcome_engine.get(guild_id)
@@ -290,15 +297,7 @@ class Rules(commands.Cog):
                 exc_info=(type(error), error, error.__traceback__),
             )
             message = "The rules panel operation failed. Check Junior Atlas' logs."
-        try:
-            if interaction.response.is_done():
-                await interaction.followup.send("❌ " + message, ephemeral=True)
-            else:
-                await self._reply(interaction, "❌ " + message, ephemeral=True)
-        except discord.HTTPException:
-            self.bot.log.warning(
-                "could not deliver rules command error response", exc_info=True
-            )
+        await safe_send(interaction, "❌ " + message, ephemeral=True)
 
     @commands.Cog.listener()
     async def on_ready(self):
@@ -320,7 +319,8 @@ class Rules(commands.Cog):
     @app_commands.checks.has_permissions(manage_guild=True)
     @_guard_rules_command
     async def setup_panel(self, interaction: discord.Interaction, title: app_commands.Range[str, 1, 256], description: app_commands.Range[str, 1, 3000], channel: discord.TextChannel):
-        await interaction.response.defer(ephemeral=True)
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         previous = await self._panel(interaction.guild_id)
         reuse_message_id = (
             previous.get("message_id")
@@ -367,7 +367,8 @@ class Rules(commands.Cog):
     @app_commands.checks.has_permissions(manage_guild=True)
     @_guard_rules_command
     async def add_rule(self, interaction: discord.Interaction, title: app_commands.Range[str, 1, 100], text: app_commands.Range[str, 1, 1000]):
-        await interaction.response.defer(ephemeral=True)
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         panel = await self._require_panel(interaction)
         if panel is None:
             return
@@ -386,7 +387,8 @@ class Rules(commands.Cog):
     @app_commands.checks.has_permissions(manage_guild=True)
     @_guard_rules_command
     async def edit_rule(self, interaction: discord.Interaction, number: app_commands.Range[int, 1, 1000], title: app_commands.Range[str, 1, 100] | None = None, text: app_commands.Range[str, 1, 1000] | None = None):
-        await interaction.response.defer(ephemeral=True)
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         panel = await self._require_panel(interaction)
         if panel is None:
             return
@@ -413,7 +415,8 @@ class Rules(commands.Cog):
     @app_commands.checks.has_permissions(manage_guild=True)
     @_guard_rules_command
     async def remove_rule(self, interaction: discord.Interaction, number: app_commands.Range[int, 1, 1000]):
-        await interaction.response.defer(ephemeral=True)
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         panel = await self._require_panel(interaction)
         if panel is None:
             return
@@ -435,7 +438,8 @@ class Rules(commands.Cog):
     @app_commands.checks.has_permissions(manage_guild=True)
     @_guard_rules_command
     async def configure_button(self, interaction: discord.Interaction, slot: app_commands.Range[int, 1, 4], label: app_commands.Range[str, 1, 80], role: discord.Role):
-        await interaction.response.defer(ephemeral=True)
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         panel = await self._require_panel(interaction)
         if panel is None:
             return
@@ -471,7 +475,8 @@ class Rules(commands.Cog):
     @app_commands.checks.has_permissions(manage_guild=True)
     @_guard_rules_command
     async def publish_panel(self, interaction: discord.Interaction, channel: discord.TextChannel | None = None):
-        await interaction.response.defer(ephemeral=True)
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         panel = await self._require_panel(interaction)
         if panel is None:
             return
@@ -490,7 +495,8 @@ class Rules(commands.Cog):
     @app_commands.checks.has_permissions(manage_guild=True)
     @_guard_rules_command
     async def edit_panel(self, interaction: discord.Interaction, title: app_commands.Range[str, 1, 256] | None = None, description: app_commands.Range[str, 1, 3000] | None = None):
-        await interaction.response.defer(ephemeral=True)
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         panel = await self._require_panel(interaction)
         if panel is None:
             return
@@ -514,7 +520,8 @@ class Rules(commands.Cog):
     @app_commands.checks.has_permissions(manage_guild=True)
     @_guard_rules_command
     async def set_image(self, interaction: discord.Interaction, attachment: discord.Attachment):
-        await interaction.response.defer(ephemeral=True)
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         panel = await self._require_panel(interaction)
         if panel is None:
             return
@@ -542,7 +549,8 @@ class Rules(commands.Cog):
     @app_commands.checks.has_permissions(manage_guild=True)
     @_guard_rules_command
     async def set_image_url(self, interaction: discord.Interaction, url: app_commands.Range[str, 1, 1024]):
-        await interaction.response.defer(ephemeral=True)
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         panel = await self._require_panel(interaction)
         if panel is None:
             return
@@ -564,7 +572,8 @@ class Rules(commands.Cog):
     @app_commands.checks.has_permissions(manage_guild=True)
     @_guard_rules_command
     async def remove_image(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         panel = await self._require_panel(interaction)
         if panel is None:
             return
@@ -583,7 +592,8 @@ class Rules(commands.Cog):
     @app_commands.checks.has_permissions(manage_guild=True)
     @_guard_rules_command
     async def panel_status(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         panel = await self._panel(interaction.guild_id)
         if not panel:
             return await self._reply(interaction, "No rules panel is configured. Use /rules setup.", ephemeral=True)

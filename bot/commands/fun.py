@@ -10,7 +10,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from bot.core.interactions import SafeView, safe_defer, safe_edit, safe_send
+from bot.core.interactions import SafeView, safe_defer, safe_defer_context, safe_edit, safe_send
 from bot.services import pixel_art
 from bot.services.friendship import FriendshipXP
 from bot.services.minecraft_actions import (
@@ -233,7 +233,7 @@ class ActionView(SafeView):
         self.stop()
 
 
-class ConsentView(discord.ui.View):
+class ConsentView(SafeView):
     """Accept / Decline prompt with reaction GIF integration."""
 
     def __init__(self, cog, initiator: discord.Member, target: discord.Member):
@@ -249,7 +249,8 @@ class ConsentView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.target.id:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 f"Only {self.target.mention} can answer this!", ephemeral=True
             )
             return False
@@ -257,6 +258,8 @@ class ConsentView(discord.ui.View):
 
     @discord.ui.button(label="Accept", style=discord.ButtonStyle.success, emoji="✅")
     async def accept(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await safe_defer(interaction, ephemeral=False, thinking=False):
+            return
         self._disable_all()
 
         gif_url = await self.cog._get_reaction_url("fuck")
@@ -271,7 +274,7 @@ class ConsentView(discord.ui.View):
             embed.set_image(url=gif_url)
 
         embed.set_footer(text="Junior Atlas • Fun & community")
-        await interaction.response.edit_message(embed=embed, view=self)
+        await safe_edit(interaction, embed=embed, view=self)
         self.stop()
 
     @discord.ui.button(label="Decline", style=discord.ButtonStyle.danger, emoji="✖️")
@@ -279,18 +282,12 @@ class ConsentView(discord.ui.View):
         self._disable_all()
         embed = info_embed("🔞 Fuck", f"{self.target.mention} declined.")
         embed.set_footer(text="Junior Atlas • Fun & community")
-        await interaction.response.edit_message(embed=embed, view=self)
+        await safe_edit(interaction, embed=embed, view=self)
         self.stop()
 
     async def on_error(self, interaction: discord.Interaction, error: Exception, item: discord.ui.Item):
         log.error("ConsentView error", exc_info=error)
-        try:
-            if interaction.response.is_done():
-                await interaction.followup.send("Something went wrong. Please try again.", ephemeral=True)
-            else:
-                await interaction.response.send_message("Something went wrong. Please try again.", ephemeral=True)
-        except discord.HTTPException:
-            pass
+        await safe_send(interaction, "Something went wrong. Please try again.", ephemeral=True)
 
     async def on_timeout(self):
         self._disable_all()
@@ -533,6 +530,8 @@ class Fun(commands.Cog):
         is_reciprocal: bool = False,
     ):
         is_interaction = isinstance(ctx_or_interaction, discord.Interaction)
+        if is_interaction and not await safe_defer(ctx_or_interaction, ephemeral=False):
+            return
 
         user = (
             ctx_or_interaction.user
@@ -638,9 +637,6 @@ class Fun(commands.Cog):
 
         try:
             if is_interaction:
-                if not ctx_or_interaction.response.is_done():
-                    await safe_defer(ctx_or_interaction, ephemeral=False)
-
                 message = await ctx_or_interaction.followup.send(
                     wait=True,
                     **kwargs,
@@ -765,6 +761,8 @@ class Fun(commands.Cog):
         ctx: commands.Context,
         member: discord.Member | None = None,
     ):
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         target = member or ctx.author
         service = getattr(self.bot, "interaction_xp", None)
         if service is None:

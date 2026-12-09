@@ -18,7 +18,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from bot.core.interactions import safe_defer, safe_send
+from bot.core.interactions import safe_defer, safe_defer_context, safe_send
 from bot.ui import error_embed, info_embed, success_embed, warning_embed
 
 DAILY_SECONDS = 86_400
@@ -68,6 +68,8 @@ class Economy(commands.GroupCog, name="economy"):
     @app_commands.guild_only()
     @app_commands.describe(member="Member to inspect")
     async def balance(self, interaction: discord.Interaction, member: discord.Member | None = None):
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         member = member or interaction.user
         wallet, bank = await self.economy.balance(interaction.guild.id, member.id)
         embed = info_embed(
@@ -82,6 +84,8 @@ class Economy(commands.GroupCog, name="economy"):
     @app_commands.command(name="daily", description="Claim your daily emerald reward")
     @app_commands.guild_only()
     async def daily(self, interaction: discord.Interaction):
+        if not await safe_defer(interaction, ephemeral=False):
+            return
         key = f"economy:daily:{interaction.guild.id}:{interaction.user.id}"
         if not await self._cooldown(interaction, key, DAILY_SECONDS):
             return await safe_send(
@@ -89,7 +93,6 @@ class Economy(commands.GroupCog, name="economy"):
                 embed=warning_embed("Daily already claimed", "The daily chest refills once every 24 hours."),
                 ephemeral=True,
             )
-        await safe_defer(interaction)
         try:
             reward, wallet = await self.economy.daily(
                 interaction.guild.id,
@@ -105,6 +108,8 @@ class Economy(commands.GroupCog, name="economy"):
     @app_commands.command(name="weekly", description="Claim your weekly emerald reward")
     @app_commands.guild_only()
     async def weekly(self, interaction: discord.Interaction):
+        if not await safe_defer(interaction, ephemeral=False):
+            return
         key = f"economy:weekly:{interaction.guild.id}:{interaction.user.id}"
         if not await self._cooldown(interaction, key, WEEKLY_SECONDS):
             return await safe_send(
@@ -112,7 +117,6 @@ class Economy(commands.GroupCog, name="economy"):
                 embed=warning_embed("Weekly already claimed", "The weekly vault refills once every seven days."),
                 ephemeral=True,
             )
-        await safe_defer(interaction)
         try:
             reward, wallet = await self.economy.weekly(
                 interaction.guild.id,
@@ -128,13 +132,14 @@ class Economy(commands.GroupCog, name="economy"):
     @commands.hybrid_command(name="work", description="Work a job for emeralds")
     @commands.guild_only()
     async def work(self, ctx: commands.Context):
+        if not await safe_defer_context(ctx, ephemeral=True):
+            return
         key = f"economy:work:{ctx.guild.id}:{ctx.author.id}"
         if not await self._cooldown(ctx, key, WORK_SECONDS):
             return await ctx.send(
                 embed=warning_embed("Still working", "You can take another job in about an hour."),
                 ephemeral=True,
             )
-        await ctx.defer(ephemeral=True)
         try:
             action, reward, wallet = await self.economy.work(
                 ctx.guild.id,
@@ -156,6 +161,8 @@ class Economy(commands.GroupCog, name="economy"):
     async def deposit(self, ctx: commands.Context, amount: int):
         if amount <= 0:
             return await ctx.send(embed=error_embed("Deposit", "Choose a positive amount."), ephemeral=True)
+        if not await safe_defer_context(ctx, ephemeral=True):
+            return
         try:
             wallet, bank = await self.economy.deposit(ctx.guild.id, ctx.author.id, amount)
         except ValueError as error:
@@ -171,6 +178,8 @@ class Economy(commands.GroupCog, name="economy"):
     async def withdraw(self, ctx: commands.Context, amount: int):
         if amount <= 0:
             return await ctx.send(embed=error_embed("Withdraw", "Choose a positive amount."), ephemeral=True)
+        if not await safe_defer_context(ctx, ephemeral=True):
+            return
         try:
             wallet, bank = await self.economy.withdraw(ctx.guild.id, ctx.author.id, amount)
         except ValueError as error:
@@ -188,6 +197,8 @@ class Economy(commands.GroupCog, name="economy"):
             return await ctx.send(embed=error_embed("Payment", "Bots do not need emeralds."), ephemeral=True)
         if amount <= 0:
             return await ctx.send(embed=error_embed("Payment", "Choose a positive amount."), ephemeral=True)
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         try:
             _, wallet = await self.economy.pay(
                 ctx.guild.id,
@@ -206,6 +217,8 @@ class Economy(commands.GroupCog, name="economy"):
     @app_commands.guild_only()
     @app_commands.describe(limit="Number of members to show")
     async def leaderboard(self, interaction: discord.Interaction, limit: app_commands.Range[int, 1, 25] = 10):
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         rows = await self.economy.leaderboard(interaction.guild.id, limit)
         if not rows:
             return await safe_send(
@@ -342,6 +355,8 @@ class Economy(commands.GroupCog, name="economy"):
     async def cookie(self, ctx: commands.Context, member: discord.Member):
         if member.bot:
             return await ctx.send(embed=error_embed("Cookie", "Bots cannot eat cookies."), ephemeral=True)
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         try:
             await self.economy.cookie(
                 ctx.guild.id,
@@ -359,6 +374,8 @@ class Economy(commands.GroupCog, name="economy"):
     async def curse(self, ctx: commands.Context, member: discord.Member):
         if member.bot:
             return await ctx.send(embed=error_embed("Curse", "Bots are already cursed."), ephemeral=True)
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         try:
             await self.economy.curse(
                 ctx.guild.id,

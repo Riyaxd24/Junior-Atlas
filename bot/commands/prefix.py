@@ -2,6 +2,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from bot.core.interactions import safe_defer, safe_defer_context, safe_send
+
 
 class Prefix(commands.Cog):
     """Per-server prefix configuration."""
@@ -18,6 +20,8 @@ class Prefix(commands.Cog):
     @commands.guild_only()
     async def prefix(self, ctx):
         """Show this server's command prefix."""
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         config = await self.bot.guild_config.get(ctx.guild.id)
         current = (config or {}).get("command_prefix") or ","
         await ctx.send(f"Current prefix: `{discord.utils.escape_markdown(current)}`")
@@ -34,6 +38,8 @@ class Prefix(commands.Cog):
         if prefix.startswith(("<@", "<#")):
             await ctx.send("Mentions cannot be used as a command prefix.")
             return
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         await self.bot.guild_config.update(ctx.guild.id, command_prefix=prefix)
         await ctx.send(
             f"Prefix updated to `{discord.utils.escape_markdown(prefix)}`. "
@@ -45,6 +51,8 @@ class Prefix(commands.Cog):
     @commands.has_guild_permissions(manage_guild=True)
     @app_commands.checks.has_permissions(manage_guild=True)
     async def reset_prefix(self, ctx):
+        if not await safe_defer_context(ctx, ephemeral=False):
+            return
         await self.bot.guild_config.update(ctx.guild.id, command_prefix=",")
         await ctx.send("Prefix reset to `,`.")
 
@@ -52,12 +60,14 @@ class Prefix(commands.Cog):
     @app_commands.default_permissions(manage_guild=True)
     async def show_config(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 "This command only works in a server.",
                 ephemeral=True,
             )
             return
-        await interaction.response.defer(ephemeral=True)
+        if not await safe_defer(interaction, ephemeral=True):
+            return
         settings = await self.bot.guild_config.get(interaction.guild.id)
         log_channel_id = settings.get("log_channel_id")
         mod_role_id = settings.get("mod_role_id")
@@ -80,7 +90,7 @@ class Prefix(commands.Cog):
             inline=True,
         )
         embed.set_footer(text="Junior Atlas")
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        await safe_send(interaction, embed=embed, ephemeral=True)
 
     @config.command(name="prefix", description="Set this server's text-command prefix")
     @app_commands.default_permissions(manage_guild=True)
@@ -90,23 +100,28 @@ class Prefix(commands.Cog):
         prefix: str,
     ) -> None:
         if interaction.guild is None:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 "This command only works in a server.",
                 ephemeral=True,
             )
             return
         prefix = prefix.strip()
         if not prefix or len(prefix) > 5 or any(char.isspace() for char in prefix):
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 "Choose a prefix between 1 and 5 characters with no spaces.",
                 ephemeral=True,
             )
+            return
+        if not await safe_defer(interaction, ephemeral=True):
             return
         await self.bot.guild_config.update(
             interaction.guild.id,
             command_prefix=prefix,
         )
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             f"Text-command prefix set to `{discord.utils.escape_markdown(prefix)}`.",
             ephemeral=True,
         )
@@ -119,16 +134,20 @@ class Prefix(commands.Cog):
         channel: discord.TextChannel,
     ) -> None:
         if interaction.guild is None:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 "This command only works in a server.",
                 ephemeral=True,
             )
+            return
+        if not await safe_defer(interaction, ephemeral=True):
             return
         await self.bot.guild_config.update(
             interaction.guild.id,
             log_channel_id=channel.id,
         )
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             f"Moderation log channel set to {channel.mention}.",
             ephemeral=True,
         )
@@ -141,22 +160,27 @@ class Prefix(commands.Cog):
         role: discord.Role,
     ) -> None:
         if interaction.guild is None:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 "This command only works in a server.",
                 ephemeral=True,
             )
             return
         if role.position >= interaction.guild.me.top_role.position:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 "That role is not below my highest role.",
                 ephemeral=True,
             )
+            return
+        if not await safe_defer(interaction, ephemeral=True):
             return
         await self.bot.guild_config.update(
             interaction.guild.id,
             mod_role_id=role.id,
         )
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             f"Moderation role set to {role.mention}.",
             ephemeral=True,
         )

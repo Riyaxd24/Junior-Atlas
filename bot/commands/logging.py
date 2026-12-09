@@ -6,6 +6,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from bot.core.interactions import safe_defer, safe_send
 from bot.services.server_logging import LOG_EVENT_TYPES, ServerLoggingService
 
 log = logging.getLogger(__name__)
@@ -36,17 +37,21 @@ class ServerLogging(commands.Cog):
         channel: discord.TextChannel,
     ):
         if interaction.guild is None:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 "This command only works in a server.",
                 ephemeral=True,
             )
+            return
+        if not await safe_defer(interaction, ephemeral=True):
             return
         await self.service.set_channel(
             interaction.guild.id,
             event.value,
             channel.id,
         )
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             f"{event.name} logs will be sent to {channel.mention}.",
             ephemeral=True,
         )
@@ -61,10 +66,13 @@ class ServerLogging(commands.Cog):
         enabled: bool,
     ):
         if interaction.guild is None:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 "This command only works in a server.",
                 ephemeral=True,
             )
+            return
+        if not await safe_defer(interaction, ephemeral=True):
             return
         changed = await self.service.set_event_enabled(
             interaction.guild.id,
@@ -72,13 +80,15 @@ class ServerLogging(commands.Cog):
             enabled,
         )
         if not changed:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 f"Set a channel for {event.name} before enabling it.",
                 ephemeral=True,
             )
             return
         state = "enabled" if enabled else "disabled"
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             f"{event.name} logging is {state}.",
             ephemeral=True,
         )
@@ -92,17 +102,21 @@ class ServerLogging(commands.Cog):
         retention_days: app_commands.Range[int, 1, 365],
     ):
         if interaction.guild is None:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 "This command only works in a server.",
                 ephemeral=True,
             )
+            return
+        if not await safe_defer(interaction, ephemeral=True):
             return
         await self.service.configure_privacy(
             interaction.guild.id,
             include_message_content=include_message_content,
             retention_days=retention_days,
         )
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             "Log privacy and retention updated.",
             ephemeral=True,
         )
@@ -116,17 +130,21 @@ class ServerLogging(commands.Cog):
         exempt: bool,
     ):
         if interaction.guild is None:
-            await interaction.response.send_message(
+            await safe_send(
+                interaction,
                 "This command only works in a server.",
                 ephemeral=True,
             )
+            return
+        if not await safe_defer(interaction, ephemeral=True):
             return
         await self.service.set_channel_exempt(
             interaction.guild.id,
             channel.id,
             exempt,
         )
-        await interaction.response.send_message(
+        await safe_send(
+            interaction,
             f"{channel.mention} logging exemption updated.",
             ephemeral=True,
         )
