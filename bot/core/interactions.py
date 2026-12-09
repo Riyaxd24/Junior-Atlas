@@ -66,41 +66,39 @@ async def safe_defer(
     if defer is None:
         # Minimal fake interactions in unit tests only mock response.send_message.
         return True
+    used_fallback = False
     try:
-        await defer(ephemeral=ephemeral, thinking=thinking)
-        return True
-    except TypeError:
-        # Older discord.py signatures or test doubles without ``thinking``.
         try:
+            await defer(ephemeral=ephemeral, thinking=thinking)
+        except TypeError:
+            # Older discord.py signatures or test doubles may not accept thinking.
+            used_fallback = True
             await defer(ephemeral=ephemeral)
-            return True
-        except discord.NotFound as error:
-            if is_expired_interaction(error):
-                log.debug("interaction expired before defer %s", _context(interaction))
-            else:
-                log.warning("interaction defer fallback failed: Discord returned NotFound %s", _context(interaction))
-            return False
-        except discord.InteractionResponded:
-            return True
-        except discord.HTTPException:
-            log.warning("interaction defer fallback failed due to Discord HTTP error %s", _context(interaction))
-            return False
-        except Exception:
-            log.exception("interaction defer fallback failed %s", _context(interaction))
-            return False
+        return True
     except discord.NotFound as error:
         if is_expired_interaction(error):
             log.debug("interaction expired before defer %s", _context(interaction))
         else:
-            log.warning("interaction defer failed: Discord returned NotFound %s", _context(interaction))
+            log.warning(
+                "interaction defer%s failed: Discord returned NotFound %s",
+                " fallback" if used_fallback else "",
+                _context(interaction),
+            )
         return False
     except discord.InteractionResponded:
         return True
     except discord.HTTPException:
-        log.warning("interaction defer failed due to Discord HTTP error %s", _context(interaction))
+        log.warning(
+            "interaction defer%s failed due to Discord HTTP error %s",
+            " fallback" if used_fallback else "",
+            _context(interaction),
+        )
         return False
     except Exception:
-        log.exception("unexpected interaction defer failure %s", _context(interaction))
+        if used_fallback:
+            log.exception("interaction defer fallback failed %s", _context(interaction))
+        else:
+            log.exception("unexpected interaction defer failure %s", _context(interaction))
         return False
 
 

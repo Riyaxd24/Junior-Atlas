@@ -187,3 +187,18 @@ async def test_app_error_handler_never_raises_on_broken_interaction():
 async def test_safe_defer_is_noop_when_minimal_test_double_lacks_defer():
     minimal = SimpleNamespace(response=SimpleNamespace(send_message=AsyncMock()))
     assert await safe_defer(minimal, ephemeral=True) is True
+
+
+@pytest.mark.asyncio
+async def test_safe_defer_retries_without_thinking_for_older_signatures():
+    calls = []
+
+    async def defer(*, ephemeral=False):
+        calls.append(ephemeral)
+
+    interaction = SimpleNamespace(
+        response=SimpleNamespace(is_done=lambda: False, defer=defer),
+    )
+
+    assert await safe_defer(interaction, ephemeral=True) is True
+    assert calls == [True]
